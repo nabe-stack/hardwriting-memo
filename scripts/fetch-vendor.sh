@@ -47,8 +47,10 @@ mkdir -p "$TMP/mozc" "$VENDOR/kanji"
 for i in 00 01 02 03 04 05 06 07 08 09; do
   curl -fsSL "$MOZC/dictionary$i.txt" -o "$TMP/mozc/dictionary$i.txt"
 done
+curl -fsSL "$MOZC/connection_single_column.txt" -o "$TMP/mozc/connection_single_column.txt"
+curl -fsSL "$MOZC/id.def" -o "$TMP/mozc/id.def"
 curl -fsSL "$MOZC/README.txt" -o "$VENDOR/kanji/LICENSE-dictionary.txt"
-node "$ROOT/scripts/build-kana-dict.mjs" "$TMP/mozc" "$VENDOR/kanji/dict.txt"
+node "$ROOT/scripts/build-kana-dict.mjs" "$TMP/mozc" "$VENDOR/kanji"
 
 echo "== フォント"
 for font in "${FONTS[@]}"; do

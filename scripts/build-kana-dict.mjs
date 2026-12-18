@@ -1,41 +1,67 @@
-// Mozc の辞書（dictionary_oss/dictionary*.txt）から、オフラインのかな漢字変換用の辞書を作る。
-// 使い方: node scripts/build-kana-dict.mjs <Mozc 辞書のディレクトリ> <出力ファイル>
+// Mozc の辞書データ（src/data/dictionary_oss）から、オフラインのかな漢字変換用データを作る。
+// 使い方: node scripts/build-kana-dict.mjs <Mozc 辞書のディレクトリ> <出力ディレクトリ>
 //
-// 出力形式（読みの昇順。JS の文字列比較順）:
-//   読み \t 表記1 \t コスト1 \t 表記2 \t コスト2 ...
-// - 読みはひらがなと「ー」だけ、最大 10 文字
-// - カタカナだけの表記はコストを KATA_PENALTY 上げる（「イイ」などが優先されないように）
-// - 読みごとにコストの低い順で最大 8 件
+// 入力: dictionary*.txt（読み 左ID 右ID コスト 表記）, connection_single_column.txt（品詞のつながりのコスト）, id.def（品詞名）
+// 出力:
+//   dict.txt  読み \t 表記 \t 左ID \t 右ID \t コスト ...（5 つ組の繰り返し）。読みの昇順（JS の文字列比較順）
+//   conn.bin  品詞のつながりのコスト（N×N、1 バイトに量子化。値×CONN_STEP がコスト）
+//   meta.json { n, connStep, nounId, funcIds }
 import fs from 'node:fs';
 import path from 'node:path';
 
-const [dir, out] = process.argv.slice(2);
-const MAX_LEN = 10;
-const MAX_CANDS = 8;
-const KATA_PENALTY = Number(process.env.KATA_PENALTY ?? 3000);
+const [dir, outDir] = process.argv.slice(2);
+const MAX_LEN = 10;      // 読みの最大文字数
+const MAX_ENTRIES = 8;   // 読みごとの最大件数
+const CONN_STEP = 50;    // つながりのコストの量子化幅（255×50 = 12750 以上は「つながらない」扱い）
 const isReading = (s) => /^[\u3041-\u3096ー]+$/.test(s);
-const isKatakanaOnly = (s) => /^[\u30a1-\u30fa\u30fc\uff66-\uff9f]+$/.test(s);
 
-const map = new Map(); // reading -> Map(surface -> cost)
+// 品詞名（付属語の判定に使う）
+const pos = new Map();
+for (const line of fs.readFileSync(path.join(dir, 'id.def'), 'utf8').split('\n')) {
+  const m = line.match(/^(\d+)\s+(.+)$/);
+  if (m) pos.set(Number(m[1]), m[2]);
+}
+// 助詞・助動詞・非自立・接尾は前の語にくっつける
+const funcIds = [...pos].filter(([, p]) => /^(助詞|助動詞)|非自立|接尾/.test(p)).map(([id]) => id);
+
+const map = new Map(); // reading -> Map(`${surface}\t${lid}\t${rid}` -> cost)
 let lines = 0;
+let nounId = null;
 for (const f of fs.readdirSync(dir).filter((n) => /^dictionary\d+\.txt$/.test(n)).sort()) {
   for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
     if (!line) continue;
     lines++;
-    const [reading, , , costStr, surface] = line.split('\t');
+    const [reading, lid, rid, costStr, surface] = line.split('\t');
     if (!surface || reading.length > MAX_LEN || !isReading(reading)) continue;
-    const cost = Number(costStr) + (isKatakanaOnly(surface) ? KATA_PENALTY : 0);
+    if (nounId == null && surface === '天気' && /^名詞,一般/.test(pos.get(Number(lid)) || '')) nounId = Number(lid);
+    const key = `${surface}\t${lid}\t${rid}`;
+    const cost = Number(costStr);
     let m = map.get(reading);
     if (!m) map.set(reading, (m = new Map()));
-    if (!m.has(surface) || m.get(surface) > cost) m.set(surface, cost);
+    if (!m.has(key) || m.get(key) > cost) m.set(key, cost);
   }
 }
 
-const readings = [...map.keys()].sort();
-const rows = readings.map((r) => {
-  const cands = [...map.get(r)].sort((a, b) => a[1] - b[1]).slice(0, MAX_CANDS);
-  return [r, ...cands.flat()].join('\t');
+const rows = [...map.keys()].sort().map((r) => {
+  const entries = [...map.get(r)].sort((a, b) => a[1] - b[1]).slice(0, MAX_ENTRIES);
+  return [r, ...entries.map(([k, c]) => `${k}\t${c}`)].join('\t');
 });
-fs.mkdirSync(path.dirname(out), { recursive: true });
-fs.writeFileSync(out, `${rows.join('\n')}\n`);
-console.log(`${lines} lines -> ${rows.length} readings, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB`);
+fs.mkdirSync(outDir, { recursive: true });
+fs.writeFileSync(path.join(outDir, 'dict.txt'), `${rows.join('\n')}\n`);
+
+// つながりのコスト: 1 行目が品詞数 N、続いて N×N 個のコスト
+const connText = fs.readFileSync(path.join(dir, 'connection_single_column.txt'), 'utf8');
+let p = connText.indexOf('\n');
+const n = Number(connText.slice(0, p));
+const conn = new Uint8Array(n * n);
+for (let i = 0; i < n * n; i++) {
+  const q = connText.indexOf('\n', p + 1);
+  const c = Number(connText.slice(p + 1, q === -1 ? undefined : q));
+  conn[i] = c < 0 ? 255 : Math.min(255, Math.round(c / CONN_STEP));
+  p = q;
+}
+fs.writeFileSync(path.join(outDir, 'conn.bin'), conn);
+fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify({ n, connStep: CONN_STEP, nounId, funcIds }));
+
+const mb = (f) => (fs.statSync(path.join(outDir, f)).size / 1e6).toFixed(1);
+console.log(`${lines} lines -> ${rows.length} readings, dict ${mb('dict.txt')} MB, conn ${n}x${n} ${mb('conn.bin')} MB, nounId=${nounId}, funcIds=${funcIds.length}`);

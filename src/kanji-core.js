@@ -1,12 +1,19 @@
-// オフラインのかな漢字変換（辞書 + 最小コスト探索）。DOM に依存しないので Node でも動く。
-// 辞書は scripts/build-kana-dict.mjs で作る（読み \t 表記 \t コスト ...、読みの昇順）。
+// オフラインのかな漢字変換。Mozc の辞書と品詞のつながりのコストを使い、
+// 合計コストが最小になる単語の並びを探す（Viterbi）。DOM に依存しないので Node でも動く。
+// データは scripts/build-kana-dict.mjs で作る。
 
 export const isHiragana = (c) => /[\u3041-\u3096ー]/.test(c);
 export const toKatakana = (s) => s.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+const isKatakanaOnly = (s) => /^[\u30a1-\u30fa\u30fc]+$/.test(s);
 
 export class KanaDict {
-  constructor(text) {
+  // text: dict.txt、conn: conn.bin（Uint8Array）、meta: meta.json
+  constructor(text, conn, meta) {
     this.text = text;
+    this.conn = conn;
+    this.meta = meta;
+    this.func = new Set(meta.funcIds);
+    this.transpose = !!meta.transpose; // つながりの表の向き
     const starts = [0];
     for (let i = text.indexOf('\n'); i !== -1 && i < text.length - 1; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
     this.starts = Int32Array.from(starts);
@@ -17,7 +24,7 @@ export class KanaDict {
     return this.text.slice(s, this.text.indexOf('\t', s));
   }
 
-  // 読みに一致する [[表記, コスト], ...]（コストの低い順）。なければ null
+  // 読みに一致する [{ surface, lid, rid, cost }]（コストの低い順）。なければ null
   lookup(reading) {
     let lo = 0, hi = this.starts.length - 1;
     while (lo <= hi) {
@@ -28,71 +35,90 @@ export class KanaDict {
         const e = this.text.indexOf('\n', s);
         const parts = this.text.slice(s, e === -1 ? undefined : e).split('\t');
         const out = [];
-        for (let j = 1; j + 1 < parts.length; j += 2) out.push([parts[j], Number(parts[j + 1])]);
+        for (let j = 1; j + 3 < parts.length; j += 4) {
+          out.push({ surface: parts[j], lid: Number(parts[j + 1]), rid: Number(parts[j + 2]), cost: Number(parts[j + 3]) });
+        }
         return out;
       }
       if (k < reading) lo = mid + 1; else hi = mid - 1;
     }
     return null;
   }
+
+  // 前の語の右 ID → 次の語の左 ID のつながりのコスト（ID 0 は文頭・文末）
+  connCost(rid, lid) {
+    const { n, connStep } = this.meta;
+    return this.conn[this.transpose ? lid * n + rid : rid * n + lid] * connStep;
+  }
 }
 
-// 文節の後ろにつける付属語（助詞・助動詞など）。これらは前の語とまとめて 1 文節にする。
-const FUNCTION_WORDS = new Set([
-  'は', 'が', 'を', 'に', 'で', 'と', 'も', 'の', 'へ', 'や', 'か', 'ね', 'よ', 'な', 'わ', 'さ', 'ぞ', 'て', 'た', 'だ',
-  'から', 'まで', 'より', 'など', 'だけ', 'しか', 'ほど', 'くらい', 'ぐらい', 'には', 'では', 'とは', 'へは', 'でも', 'にも',
-  'です', 'ます', 'でした', 'ました', 'ません', 'でしょう', 'ましょう', 'だった', 'たい', 'ない', 'なかった', 'ので', 'のに', 'けど', 'けれど',
-]);
-
-// 語のコスト = 辞書のコスト × costScale + segPenalty（語の数が少ない＝長い語を優先）
-export const DEFAULTS = { segPenalty: 2000, costScale: 1, unkCost: 6000 };
+export const DEFAULTS = { unkCost: 10000, kataPenalty: 2000 };
 
 // input を文節に分けて変換する。戻り値: [{ reading, candidates }]（candidates[0] が第一候補）
 export function convertOffline(dict, input, opts = {}) {
-  const { segPenalty, costScale, unkCost } = { ...DEFAULTS, ...opts };
+  const { unkCost, kataPenalty } = { ...DEFAULTS, ...opts };
+  const noun = dict.meta.nounId;
   const n = input.length;
-  const best = new Array(n + 1).fill(Infinity);
-  const back = new Array(n + 1);
-  best[0] = 0;
+
+  // 位置 i から始まる語（ノード）の一覧
+  const startsAt = Array.from({ length: n }, () => []);
   for (let i = 0; i < n; i++) {
-    if (best[i] === Infinity) continue;
-    // ひらがな以外（漢字・英数字・カタカナなど）はそのまま 1 つの塊にする
     if (!isHiragana(input[i])) {
+      // ひらがな以外（漢字・英数字・カタカナなど）はそのまま 1 つの名詞として扱う
       let j = i + 1;
       while (j < n && !isHiragana(input[j])) j++;
-      relax(i, j, { reading: input.slice(i, j), surfaces: [input.slice(i, j)], fixed: true }, 0);
+      startsAt[i].push({ end: j, reading: input.slice(i, j), surface: input.slice(i, j), lid: noun, rid: noun, cost: 0, fixed: true });
       continue;
     }
-    relax(i, i + 1, { reading: input[i], surfaces: [input[i]] }, unkCost);
+    startsAt[i].push({ end: i + 1, reading: input[i], surface: input[i], lid: noun, rid: noun, cost: unkCost });
     for (let len = 1; len <= 10 && i + len <= n; len++) {
       const r = input.slice(i, i + len);
       if (!isHiragana(r[len - 1])) break;
-      const hit = dict.lookup(r);
-      if (!hit) continue;
-      relax(i, i + len, { reading: r, surfaces: hit.map((h) => h[0]) }, hit[0][1] * costScale);
+      for (const e of dict.lookup(r) ?? []) {
+        startsAt[i].push({ end: i + len, reading: r, ...e, cost: e.cost + (isKatakanaOnly(e.surface) ? kataPenalty : 0) });
+      }
     }
   }
 
-  function relax(i, j, token, cost) {
-    const c = best[i] + cost + segPenalty;
-    if (c < best[j]) { best[j] = c; back[j] = { i, token }; }
+  // endsAt[j]: 位置 j で終わるノード（best: 文頭からの最小コスト、prev: 1 つ前のノード）
+  const bos = { rid: 0, best: 0 };
+  const endsAt = Array.from({ length: n + 1 }, () => []);
+  endsAt[0].push(bos);
+  for (let i = 0; i < n; i++) {
+    if (!endsAt[i].length) continue;
+    for (const node of startsAt[i]) {
+      let best = Infinity, prev = null;
+      for (const p of endsAt[i]) {
+        const c = p.best + dict.connCost(p.rid, node.lid);
+        if (c < best) { best = c; prev = p; }
+      }
+      endsAt[node.end].push({ ...node, best: best + node.cost, prev });
+    }
   }
-
+  let last = null, bestEnd = Infinity;
+  for (const p of endsAt[n]) {
+    const c = p.best + dict.connCost(p.rid, 0);
+    if (c < bestEnd) { bestEnd = c; last = p; }
+  }
   const tokens = [];
-  for (let j = n; j > 0; j = back[j].i) tokens.unshift(back[j].token);
+  for (let t = last; t && t !== bos; t = t.prev) tokens.unshift(t);
 
-  // 付属語は前の語にくっつけて文節にする
+  // 付属語（助詞・助動詞など）は前の語にくっつけて文節にする
   const phrases = [];
   for (const t of tokens) {
-    const last = phrases[phrases.length - 1];
-    if (last && !t.fixed && !last.fixed && FUNCTION_WORDS.has(t.reading)) last.tail += t.reading;
-    else phrases.push({ head: t, tail: '', fixed: t.fixed });
+    const cur = phrases[phrases.length - 1];
+    if (cur && !t.fixed && !cur.head.fixed && dict.func.has(t.lid)) cur.tail.push(t);
+    else phrases.push({ head: t, tail: [] });
   }
-  return phrases.map(({ head, tail, fixed }) => {
-    const reading = head.reading + tail;
-    if (fixed) return { reading, candidates: [reading] };
-    const cands = head.surfaces.slice(0, 6).map((s) => s + tail);
-    cands.push(reading, toKatakana(head.reading) + tail);
+  return phrases.map(({ head, tail }) => {
+    const tailSurface = tail.map((t) => t.surface).join('');
+    const tailReading = tail.map((t) => t.reading).join('');
+    const reading = head.reading + tailReading;
+    if (head.fixed) return { reading, candidates: [head.surface + tailSurface] };
+    // 第一候補は探索結果。続けて同じ読みの別の表記、ひらがな、カタカナ
+    const alts = (dict.lookup(head.reading) ?? []).map((e) => e.surface);
+    const cands = [head.surface, ...alts].slice(0, 7).map((s) => s + tailSurface);
+    cands.push(reading, toKatakana(head.reading) + tailReading);
     return { reading, candidates: [...new Set(cands)] };
   });
 }
