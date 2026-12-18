@@ -64,9 +64,6 @@ node tests/e2e-offline-translate.mjs  # 本物のモデルでオフライン翻�
 
 main 以外のブランチに push すると、GitHub Actions（`.github/workflows/check.yml`）で上のテストがすべて実行されます。
 
-```bash
-```
-
 ## 構成
 
 - `src/app.js`: 画面と操作
