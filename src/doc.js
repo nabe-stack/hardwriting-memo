@@ -65,3 +65,55 @@ export function migrateNote(note) {
   const { strokes: _s, blocks: _b, pageH: _p, ...rest } = note;
   return { ...rest, version: DOC_VERSION, segments, pad: strokes.filter((s) => !used.has(s.id)) };
 }
+
+// ---------- かな漢字変換 ----------
+// テキストセグメントの手書き。漢字変換で複数がまとまったものは ink に複数入る。
+export function inkGroups(seg) {
+  if (seg.ink) return seg.ink;
+  return seg.strokes?.length ? [{ strokes: seg.strokes, bbox: seg.bbox }] : [];
+}
+
+// 変換の対象: 認識済みで、まだ変換も手修正もしていない文字
+const convertible = (s) => s.type === 'text' && s.status === 'done' && !s.converted && !s.edited && !!s.text;
+
+// 対象が続く区間（改行や対象外の文字で区切る）のうち、ひらがなを含むもの。戻り値: [[id, ...], ...]
+export function kanaRuns(segments) {
+  const runs = [];
+  let cur = [];
+  const flush = () => {
+    if (cur.some((s) => /[\u3041-\u3096]/.test(s.text))) runs.push(cur.map((s) => s.id));
+    cur = [];
+  };
+  for (const s of segments) {
+    if (convertible(s)) cur.push(s);
+    else flush();
+  }
+  flush();
+  return runs;
+}
+
+// 区間 runIds を、変換結果 phrases（文節ごと）のセグメントに置き換えた新しい配列を返す。
+// 区間がもう変わっていたら（並べ替え・修正・削除など）null。
+export function applyConversion(segments, runIds, texts, phrases) {
+  const start = segments.findIndex((s) => s.id === runIds[0]);
+  if (start < 0) return null;
+  const run = segments.slice(start, start + runIds.length);
+  if (run.length !== runIds.length || run.some((s, i) => s.id !== runIds[i] || s.text !== texts[i] || !convertible(s))) return null;
+  if (phrases.map((p) => p.reading).join('') !== texts.join('')) return null;
+
+  // 各文節が元のどのセグメントにまたがるかを文字の位置で求め、その手書きを引き継ぐ
+  const ranges = [];
+  let pos = 0;
+  for (const s of run) { ranges.push([pos, pos + s.text.length, s]); pos += s.text.length; }
+  let at = 0;
+  const out = phrases.map((p) => {
+    const a = at, b = at + p.reading.length;
+    at = b;
+    const ink = ranges.filter(([x, y]) => x < b && y > a).flatMap(([, , s]) => inkGroups(s));
+    return {
+      id: newId('g'), type: 'text', text: p.candidates[0], candidates: p.candidates, reading: p.reading,
+      converted: true, status: 'done', edited: false, ink,
+    };
+  });
+  return [...segments.slice(0, start), ...out, ...segments.slice(start + run.length)];
+}

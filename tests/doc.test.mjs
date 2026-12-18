@@ -52,3 +52,42 @@ test('docLines は認識済みの文字だけを行ごとに返す', () => {
   ];
   assert.deepEqual(docLines(segs), ['今日は晴れ', 'です']);
 });
+
+import { kanaRuns, applyConversion, inkGroups } from '../src/doc.js';
+
+const t = (id, text, extra = {}) => ({ id, type: 'text', text, status: 'done', strokes: [{ id: `${id}s` }], bbox: { x: 0, y: 0, w: 10, h: 10 }, ...extra });
+
+test('kanaRuns: 改行・変換済み・手修正・認識中で区切り、ひらがなを含む区間だけ返す', () => {
+  const segs = [
+    t('a', 'きょう'), t('b', 'は'), brSegment(),
+    t('c', 'Paris'),
+    t('d', 'に'), t('e', '行く', { converted: true }), t('f', 'あした'),
+    t('g', 'て', { edited: true }), t('h', 'ん', { status: 'pending' }), t('i', 'ABC'),
+  ];
+  assert.deepEqual(kanaRuns(segs), [['a', 'b'], ['c', 'd'], ['f']]);
+});
+
+test('applyConversion: 文節ごとのセグメントに置き換え、元の手書きを引き継ぐ', () => {
+  const segs = [t('x', '前'), t('a', 'きょう'), t('b', 'はいい'), t('c', 'てんき'), t('y', '後', { converted: true })];
+  const phrases = [
+    { reading: 'きょうは', candidates: ['今日は', 'きょうは'] },
+    { reading: 'いいてんき', candidates: ['いい天気', '良い天気'] },
+  ];
+  const out = applyConversion(segs, ['a', 'b', 'c'], ['きょう', 'はいい', 'てんき'], phrases);
+  assert.deepEqual(out.map((s) => s.text), ['前', '今日は', 'いい天気', '後']);
+  assert.equal(out[1].reading, 'きょうは');
+  assert.ok(out[1].converted);
+  assert.deepEqual(out[1].ink.map((g) => g.strokes[0].id), ['as', 'bs'], '「きょう」と「はいい」の手書き');
+  assert.deepEqual(out[2].ink.map((g) => g.strokes[0].id), ['bs', 'cs'], '「はいい」と「てんき」の手書き');
+  assert.deepEqual(inkGroups(out[2]), out[2].ink);
+  assert.equal(out[0], segs[0], '区間の外はそのまま');
+});
+
+test('applyConversion: 区間が変わっていたら null', () => {
+  const segs = [t('a', 'きょう'), t('b', 'は')];
+  const p = [{ reading: 'きょうは', candidates: ['今日は'] }];
+  assert.equal(applyConversion([segs[1], segs[0]], ['a', 'b'], ['きょう', 'は'], p), null, '並べ替え');
+  assert.equal(applyConversion([t('a', 'きよう'), segs[1]], ['a', 'b'], ['きょう', 'は'], p), null, '修正');
+  assert.equal(applyConversion(segs, ['a', 'b'], ['きょう', 'は'], [{ reading: 'きょ', candidates: ['x'] }]), null, '読みが合わない');
+  assert.notEqual(applyConversion(segs, ['a', 'b'], ['きょう', 'は'], p), null);
+});

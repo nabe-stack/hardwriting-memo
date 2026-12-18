@@ -16,6 +16,22 @@
 - 端末内（IndexedDB）に保存します。メモごとに「クラウド保存」の設定を記録します（連携先は未実装。`src/cloud.js` に差し込み口があります）。
 - 以前のレイアウトで作ったメモは、開いたときに読み順で文章に変換します。
 
+## かな漢字変換
+
+ひらがなで書いた文字を漢字に変換します。設定（メモ一覧の下の「設定」）で次の 2 つから選べます。
+
+- **自動**（初期値）: 書くのを 3 秒止めたときと「改行 ↵」を押したときに、未変換のひらがなを前後の流れごとまとめて変換します
+- **手動**: 「漢字に変換」を押したときだけ変換します
+
+変換は文節ごとに分かれます。文節をタップすると、読み・変換候補（ひらがな・カタカナを含む）・元の手書きが表示され、選び直せます。「元に戻す」で変換を取り消せます。手で直した文字は変換しません。
+
+| 方法 | 通信 | 備考 |
+|---|---|---|
+| Google の変換（transliterate） | オンライン | キー不要。文節ごとに候補を返す |
+| 端末内の辞書 | オフライン | Mozc の辞書（IPAdic ベース）と品詞のつながりのコストで変換。約 24MB。20 文のテストで 19 文が期待どおり。まれな語はひらがなのまま残ります |
+
+辞書のライセンスは `vendor/kanji/LICENSE-dictionary.txt`（Mozc の README と IPAdic のライセンス）にあります。
+
 ## 翻訳（英語・フランス語）
 
 ツールバーの「翻訳」でオン・オフを切り替えます。オンにすると、上の欄の左に日本語（清書）、右に訳を表示します。画面の幅が狭いときはタブで切り替えます。文章を変えると、変わった行だけを自動で訳し直します。訳はメモに保存されるので、一度訳した文はオフラインでも表示できます。
@@ -41,7 +57,7 @@
 ## 起動方法
 
 ```bash
-# オフライン用ファイル（Tesseract.js、Transformers.js、フォント）を取得する。ネット接続が必要で、1 回だけ実行する。
+# オフライン用ファイル（Tesseract.js、Transformers.js、漢字変換の辞書、フォント）を取得する。ネット接続が必要で、1 回だけ実行する。
 ./scripts/fetch-vendor.sh
 
 # ローカルで起動する
@@ -55,10 +71,13 @@ python3 -m http.server 8000
 
 ```bash
 node --test tests/grouping.test.mjs   # 行まとめのロジック
-node --test tests/doc.test.mjs        # 文章の並べ替え・旧形式の変換
+node --test tests/doc.test.mjs        # 文章の並べ替え・旧形式の変換・漢字変換の適用
+node --test tests/kanji.test.mjs      # オフライン漢字変換のロジック
+node tests/kanji-real.mjs             # 本物の辞書で 20 文を変換（vendor が必要）
 python3 -m http.server 8123 & node tests/e2e.mjs   # ブラウザ操作（playwright-core が必要。認識 API はモック）
 node tests/e2e-touch.mjs              # 指の操作（長押しドラッグなど）
 node tests/e2e-translate.mjs          # 翻訳の表示（翻訳 API はモック）
+node tests/e2e-kanji.mjs              # 漢字変換（変換 API はモック。OFFLINE_KANJI=1 で本物の辞書）
 node tests/e2e-offline-translate.mjs  # 本物のモデルでオフライン翻訳（vendor とネット接続が必要）
 ```
 
@@ -75,4 +94,6 @@ main 以外のブランチに push すると、GitHub Actions（`.github/workflo
 - `src/cloud.js`: クラウド連携の差し込み口
 - `src/fonts.js`: フォントのプリセット
 - `src/translate.js`, `src/translate-worker.js`: 翻訳（オンライン、端末内モデル）
+- `src/kanji.js`, `src/kanji-core.js`: かな漢字変換（オンライン、端末内の辞書）
+- `scripts/build-kana-dict.mjs`: Mozc の辞書から端末内変換用の辞書を作る
 - `sw.js`: オフライン用のキャッシュ

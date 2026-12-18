@@ -33,6 +33,12 @@
           <option value="3000">3 秒</option>
         </select>
       </label>
+      <label>かな漢字変換
+        <select id="kanji">
+          <option value="auto">自動（書くのを 3 秒止めたときと改行時）</option>
+          <option value="manual">「漢字に変換」を押したときだけ</option>
+        </select>
+      </label>
       <p id="engine-info" class="muted"></p>
     </details>
   </aside>
@@ -93,7 +99,8 @@
         </div>
         <button id="btn-undo">元に戻す</button>
         <button id="btn-br" title="文章に改行を入れる">改行 ↵</button>
-        <button id="btn-convert" title="待たずに変換">今すぐ変換</button>
+        <button id="btn-convert" title="待たずに文字に変換">今すぐ変換</button>
+        <button id="btn-kanji" title="ひらがなを漢字に変換">漢字に変換</button>
         <button id="btn-clear" title="手書き欄の未変換の線を消す">クリア</button>
       </div>
       <div id="pad-wrap">
@@ -105,6 +112,7 @@
 
   <div id="fix-pop" hidden>
     <canvas id="fix-ink" title="元の手書き"></canvas>
+    <div id="fix-reading"></div>
     <div class="cands"></div>
     <input id="fix-input" autocomplete="off" placeholder="キーボードで修正">
     <div class="row">

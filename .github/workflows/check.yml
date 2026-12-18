@@ -16,13 +16,15 @@ jobs:
         with:
           node-version: 22
       - name: 単体テスト
-        run: node --test tests/doc.test.mjs tests/grouping.test.mjs
+        run: node --test tests/doc.test.mjs tests/grouping.test.mjs tests/kanji.test.mjs
       - name: Playwright の準備
         run: |
           npm i --no-save playwright-core@1
           npx playwright-core install --with-deps chromium
       - name: オフライン用ファイルを取得
         run: ./scripts/fetch-vendor.sh
+      - name: オフラインかな漢字変換（本物の辞書）
+        run: node tests/kanji-real.mjs
       - name: ブラウザテスト（認識・翻訳 API はモック）
         run: |
           python3 -m http.server 8123 >/dev/null 2>&1 &
@@ -30,6 +32,12 @@ jobs:
           node tests/e2e.mjs
           node tests/e2e-touch.mjs
           node tests/e2e-translate.mjs
+          node tests/e2e-kanji.mjs
+      - name: オフライン漢字変換（本物の辞書、ブラウザ）
+        run: |
+          python3 -m http.server 8125 >/dev/null 2>&1 &
+          sleep 1
+          OFFLINE_KANJI=1 APP_URL=http://localhost:8125/index.html node tests/e2e-kanji.mjs
       - name: オフライン翻訳（本物のモデル）
         run: |
           python3 -m http.server 8124 >/dev/null 2>&1 &

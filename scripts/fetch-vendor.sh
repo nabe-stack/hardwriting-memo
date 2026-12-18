@@ -41,6 +41,17 @@ mkdir -p "$VENDOR/transformers"
 d="$(fetch_pkg @huggingface/transformers@3.8.1)"
 cp "$d/dist/transformers.min.js" "$d"/dist/ort-wasm-simd-threaded.jsep.mjs "$d"/dist/ort-wasm-simd-threaded.jsep.wasm "$VENDOR/transformers/"
 
+echo "== かな漢字変換の辞書（Mozc の辞書から作成）"
+MOZC=https://raw.githubusercontent.com/google/mozc/master/src/data/dictionary_oss
+mkdir -p "$TMP/mozc" "$VENDOR/kanji"
+for i in 00 01 02 03 04 05 06 07 08 09; do
+  curl -fsSL "$MOZC/dictionary$i.txt" -o "$TMP/mozc/dictionary$i.txt"
+done
+curl -fsSL "$MOZC/connection_single_column.txt" -o "$TMP/mozc/connection_single_column.txt"
+curl -fsSL "$MOZC/id.def" -o "$TMP/mozc/id.def"
+curl -fsSL "$MOZC/README.txt" -o "$VENDOR/kanji/LICENSE-dictionary.txt"
+node "$ROOT/scripts/build-kana-dict.mjs" "$TMP/mozc" "$VENDOR/kanji"
+
 echo "== フォント"
 for font in "${FONTS[@]}"; do
   d="$(fetch_pkg "@fontsource/$font")"
@@ -62,7 +73,7 @@ const files = [];
   }
 })(vendor);
 fs.writeFileSync(path.join(vendor, 'manifest.json'),
-  JSON.stringify({ tesseract: true, transformers: true, fonts, files }, null, 1));
+  JSON.stringify({ tesseract: true, transformers: true, kanji: true, fonts, files }, null, 1));
 console.log(`${files.length} files`);
 EOF
 

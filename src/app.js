@@ -1,6 +1,7 @@
 import { InkCanvas, drawThumb, hitStroke } from './ink.js';
 import { regroup, newId } from './grouping.js';
-import { DOC_VERSION, textSegment, brSegment, docText, docLines, moveSegment, readingOrder, migrateNote } from './doc.js';
+import { DOC_VERSION, textSegment, brSegment, docText, docLines, moveSegment, readingOrder, migrateNote, inkGroups, kanaRuns, applyConversion } from './doc.js';
+import { convertKana } from './kanji.js';
 import { LANGS, translateLines, prepareOffline, offlineReady } from './translate.js';
 import { store, requestPersist } from './store.js';
 import { syncNote, cloudReady } from './cloud.js';
@@ -13,7 +14,7 @@ const ERASER_R = 14;
 
 // ---------- 設定 ----------
 const settings = Object.assign(
-  { engine: 'auto', finger: true, delay: 1200, font: 'noto-sans-jp', split: 0.4, translate: false, trLang: 'en' },
+  { engine: 'auto', finger: true, delay: 1200, font: 'noto-sans-jp', split: 0.4, translate: false, trLang: 'en', kanji: 'auto', kanjiDelay: 3000 },
   JSON.parse(localStorage.getItem('memo-settings') || '{}'),
 );
 const saveSettings = () => localStorage.setItem('memo-settings', JSON.stringify(settings));
@@ -27,6 +28,7 @@ let penSeen = false; // ペンを一度でも使ったら指の描画を無効�
 let idleTimer = null;
 const recTokens = new Map();
 let recognizeImpl = null; // init() で設定
+let vendorInfo = null;     // vendor/manifest.json（オフライン用ファイルの有無）
 
 const docArea = $('#doc-area');
 const jpPane = $('#jp-pane'); // 文章のスクロール領域
@@ -125,6 +127,7 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   canvas.setPointerCapture(e.pointerId);
   clearTimeout(idleTimer);
+  clearTimeout(kanjiTimer); // 書いている間は漢字変換しない
   closeFix();
   const [x, y] = pad.toPage(e);
   if (tool === 'eraser') {
@@ -219,9 +222,54 @@ async function recognizeSeg(id) {
     setStatus(error ? `認識できませんでした: ${error.message}` : '文字として認識できませんでした');
   } else {
     Object.assign(s, { text: result.text, candidates: result.candidates, status: 'done', edited: false });
+    scheduleKanji();
   }
   changed({ pad: false });
 }
+
+// ---------- かな漢字変換 ----------
+let kanjiTimer = null;
+let kanjiBusy = false;
+let kanjiAgain = false;
+
+function scheduleKanji(delay = settings.kanjiDelay) {
+  if (settings.kanji !== 'auto') return;
+  clearTimeout(kanjiTimer);
+  kanjiTimer = setTimeout(convertKanji, delay);
+}
+
+// ひらがなを含む未変換の区間を、行の流れ（前後の文字）ごとまとめて変換する
+async function convertKanji({ manual = false } = {}) {
+  clearTimeout(kanjiTimer);
+  if (kanjiBusy) { kanjiAgain = true; return; }
+  kanjiBusy = true;
+  const noteId = note.id;
+  try {
+    const runs = kanaRuns(note.segments);
+    if (manual && !runs.length) setStatus('変換するひらがなはありません');
+    for (const ids of runs) {
+      const texts = ids.map((id) => segById(id).text);
+      let r;
+      try {
+        r = await convertKana(texts.join(''), { offlineAvailable: !!vendorInfo?.kanji });
+      } catch (e) {
+        setStatus(`漢字に変換できませんでした: ${e.message}`);
+        break;
+      }
+      if (note.id !== noteId) return;
+      const next = applyConversion(note.segments, ids, texts, r.phrases);
+      if (!next) continue; // 変換中に文章が変わった
+      history.push({ type: 'segments', prev: note.segments });
+      note.segments = next;
+      setStatus(`漢字変換: ${r.engine}`);
+      changed({ pad: false });
+    }
+  } finally {
+    kanjiBusy = false;
+    if (kanjiAgain) { kanjiAgain = false; scheduleKanji(0); }
+  }
+}
+$('#btn-kanji').onclick = () => convertKanji({ manual: true });
 
 // ---------- 文章: タップで修正、ドラッグで並べ替え ----------
 const DRAG_START_PX = 8;
@@ -339,7 +387,11 @@ function openFix(id, rect) {
   const isText = s.type === 'text';
   pop.classList.toggle('br-only', !isText);
   if (isText) {
-    drawThumb($('#fix-ink'), s.strokes, s.bbox, 396, 110);
+    const groups = inkGroups(s);
+    $('#fix-ink').hidden = !groups.length;
+    if (groups.length) drawThumb($('#fix-ink'), groups, 396, 110);
+    $('#fix-reading').textContent = s.reading ? `読み: ${s.reading}` : '';
+    $('#fix-retry').hidden = !s.strokes?.length; // 漢字変換したものは再認識しない
     pop.querySelector('.cands').replaceChildren(...(s.candidates || []).map((c) => {
       const b = document.createElement('button');
       b.textContent = c;
@@ -390,6 +442,7 @@ $('#btn-br').onclick = () => {
   history.push({ type: 'insert', id: s.id });
   changed({ pad: false });
   jpPane.scrollTop = jpPane.scrollHeight;
+  scheduleKanji(0); // 行が終わったので漢字に変換
 };
 $('#btn-convert').onclick = convertPad;
 $('#btn-clear').onclick = () => {
@@ -420,6 +473,7 @@ $('#btn-undo').onclick = () => {
       break;
     }
     case 'edit': Object.assign(segById(h.id) ?? {}, h.prev); break;
+    case 'segments': note.segments = h.prev; break; // 漢字変換の取り消し
   }
   closeFix();
   changed();
@@ -468,6 +522,8 @@ $('#engine').value = settings.engine;
 $('#engine').onchange = (e) => { settings.engine = e.target.value; saveSettings(); };
 $('#finger').checked = settings.finger;
 $('#finger').onchange = (e) => { settings.finger = e.target.checked; penSeen = false; saveSettings(); };
+$('#kanji').value = settings.kanji;
+$('#kanji').onchange = (e) => { settings.kanji = e.target.value; saveSettings(); if (settings.kanji === 'auto') scheduleKanji(); };
 $('#delay').value = String(settings.delay);
 $('#delay').onchange = (e) => { settings.delay = Number(e.target.value); saveSettings(); };
 
@@ -666,6 +722,7 @@ function setNote(n) {
   history = [];
   recTokens.clear();
   clearTimeout(idleTimer);
+  clearTimeout(kanjiTimer);
   closeFix();
   $('#title').value = note.title;
   $('#font').value = note.font;
@@ -690,6 +747,7 @@ $('#title').addEventListener('input', (e) => { note.title = e.target.value; chan
 // ---------- 起動 ----------
 async function init() {
   const vendor = await fetch('vendor/manifest.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  vendorInfo = vendor;
   const remoteFonts = loadFonts(vendor);
   recognizeImpl = createRecognizer({
     getMode: () => settings.engine,
@@ -699,6 +757,7 @@ async function init() {
 
   const info = [];
   info.push(vendor?.tesseract ? 'オフライン認識: 準備済み' : 'オフライン認識: 未準備（vendor ファイルなし）');
+  info.push(vendor?.kanji ? 'オフライン漢字変換: 準備済み' : 'オフライン漢字変換: 未準備');
   if (remoteFonts.length) info.push('フォントはネットから読み込み中（オフライン時は表示されない場合あり）');
   info.push(`クラウド: ${cloudReady() ? '接続済み' : '未設定（端末内のみ）'}`);
   $('#engine-info').textContent = info.join(' / ');

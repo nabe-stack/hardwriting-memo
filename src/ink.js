@@ -70,19 +70,28 @@ export function drawStroke(ctx, s, from = 0) {
   ctx.restore();
 }
 
-// 元の手書きを小さな canvas に描く（修正画面で表示する）
-export function drawThumb(canvas, strokes, bbox, maxW, maxH) {
-  const pad = 10;
-  const scale = Math.min((maxW - pad * 2) / Math.max(bbox.w, 1), (maxH - pad * 2) / Math.max(bbox.h, 1), 1);
+// 元の手書きを小さな canvas に描く（修正画面で表示する）。
+// groups: [{ strokes, bbox }]。漢字変換で複数の書き込みが 1 つになった場合は左から順に並べる。
+export function drawThumb(canvas, groups, maxW, maxH) {
+  const pad = 10, gap = 30;
+  const totalW = groups.reduce((w, g) => w + g.bbox.w, 0) + gap * Math.max(0, groups.length - 1);
+  const totalH = Math.max(1, ...groups.map((g) => g.bbox.h));
+  const scale = Math.min((maxW - pad * 2) / Math.max(totalW, 1), (maxH - pad * 2) / totalH, 1);
   const dpr = window.devicePixelRatio || 1;
-  const w = bbox.w * scale + pad * 2, h = bbox.h * scale + pad * 2;
+  const w = totalW * scale + pad * 2, h = totalH * scale + pad * 2;
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const ctx = canvas.getContext('2d');
-  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, (pad - bbox.x * scale) * dpr, (pad - bbox.y * scale) * dpr);
-  for (const s of strokes) drawStroke(ctx, s);
+  let x = 0;
+  for (const g of groups) {
+    const ox = pad + (x - g.bbox.x) * scale;
+    const oy = pad + ((totalH - g.bbox.h) / 2 - g.bbox.y) * scale;
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, ox * dpr, oy * dpr);
+    for (const s of g.strokes) drawStroke(ctx, s);
+    x += g.bbox.w + gap;
+  }
 }
 
 // 点から線分までの距離
