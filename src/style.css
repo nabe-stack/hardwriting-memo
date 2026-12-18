@@ -51,7 +51,7 @@ button:active { background: #e5e9f2; }
 .settings .muted { color: #a6adbb; }
 
 /* メイン */
-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
 #toolbar {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   padding: 8px 12px; background: #fff; border-bottom: 1px solid #d8dce4;
@@ -67,35 +67,60 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #status { font-size: 13px; color: #4b5563; }
 #btn-side { display: none; }
 
-#stage { flex: 1; overflow: auto; padding: 12px; -webkit-overflow-scrolling: touch; }
-#page {
+/* 上: 変換後の文章 */
+#doc-area {
   position: relative;
-  margin: 0 auto;
+  min-height: 0;
+  overflow-y: auto;
   background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+  -webkit-overflow-scrolling: touch;
 }
-#ink { position: absolute; inset: 0; touch-action: none; display: block; }
-#ink[data-tool="eraser"] { cursor: cell; }
-#ink[data-tool="pen"] { cursor: crosshair; }
-
-/* 変換後テキスト */
-#overlay { position: absolute; inset: 0; pointer-events: none; }
-.blk {
-  position: absolute;
-  white-space: nowrap;
-  line-height: 1.3;
-  color: #111827;
+#doc {
+  padding: 16px 20px 40px;
+  font-size: 24px;
+  line-height: 1.9;
+  word-break: break-all;
+}
+#doc .empty { color: #9ca3af; font-size: 15px; font-family: system-ui, sans-serif; margin: 0; }
+.seg {
   border-radius: 4px;
+  padding: 1px 0;
+  cursor: pointer;
+  -webkit-touch-callout: none;
 }
-.blk.pending { color: #9ca3af; }
-.blk.error { color: #b42318; font-size: 16px !important; }
-#overlay.fixing .blk {
-  pointer-events: auto;
-  outline: 2px dashed #2b5cd6;
-  background: rgba(43, 92, 214, .06);
-  cursor: grab;
-  touch-action: none; /* 指でドラッグしてもスクロールしない */
+.seg:hover { background: rgba(43, 92, 214, .08); }
+.seg.pending { color: #9ca3af; }
+.seg.error { color: #b42318; }
+.seg.br { color: #c3c8d2; font-size: .7em; padding: 0 4px; }
+.seg.lift { background: rgba(43, 92, 214, .15); }
+.seg.dragging { opacity: .3; }
+.seg.ghost {
+  position: fixed; z-index: 20; pointer-events: none;
+  font-size: 24px; padding: 2px 8px; background: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .25); white-space: nowrap;
 }
+#drop-caret { position: absolute; width: 3px; background: #2b5cd6; border-radius: 2px; pointer-events: none; }
+
+/* 境界線 */
+#divider {
+  flex: none; height: 18px; cursor: row-resize; touch-action: none;
+  display: flex; align-items: center; justify-content: center;
+  background: #eef0f4; border-top: 1px solid #d8dce4; border-bottom: 1px solid #d8dce4;
+}
+#divider span { width: 48px; height: 5px; border-radius: 3px; background: #b6bcc8; }
+
+/* 下: 手書き欄 */
+#pad-area { display: flex; flex-direction: column; min-height: 0; background: #fff; }
+#pad-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #eef0f4; }
+#pad-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+#pad { position: absolute; inset: 0; touch-action: none; display: block; }
+#pad[data-tool="eraser"] { cursor: cell; }
+#pad[data-tool="pen"] { cursor: crosshair; }
+#pad-hint {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: #b6bcc8; font-size: 18px; pointer-events: none;
+}
+#pad-hint[hidden] { display: none; }
 
 /* 修正ポップアップ */
 #fix-pop {
@@ -103,6 +128,9 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   background: #fff; border-radius: 12px; padding: 12px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, .25);
 }
+#fix-ink { display: block; margin-bottom: 8px; border: 1px solid #eef0f4; border-radius: 8px; max-width: 100%; }
+#fix-pop.br-only #fix-ink, #fix-pop.br-only .cands, #fix-pop.br-only #fix-input,
+#fix-pop.br-only #fix-ok, #fix-pop.br-only #fix-retry { display: none; }
 #fix-pop .cands { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #fix-pop .cands button { font-size: 18px; }
 #fix-input { width: 100%; padding: 10px; font-size: 18px; border: 1px solid #c9ced8; border-radius: 8px; -webkit-user-select: text; user-select: text; }

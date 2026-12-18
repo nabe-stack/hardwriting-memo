@@ -30,6 +30,7 @@
           <option value="700">0.7 秒</option>
           <option value="1200">1.2 秒</option>
           <option value="2000">2 秒</option>
+          <option value="3000">3 秒</option>
         </select>
       </label>
       <p id="engine-info" class="muted"></p>
@@ -40,40 +41,49 @@
     <header id="toolbar">
       <button id="btn-side" title="メモ一覧">☰</button>
       <input id="title" placeholder="タイトル（空なら自動）" maxlength="60">
-      <div class="seg" id="tool-seg">
-        <button data-tool="pen">ペン</button>
-        <button data-tool="eraser">消しゴム</button>
-        <button data-tool="fix" title="タップで修正、ドラッグで移動">移動・修正</button>
-      </div>
-      <div class="seg" id="mode-seg">
-        <button data-mode="ink">手書き</button>
-        <button data-mode="both">重ね</button>
-        <button data-mode="text">変換後</button>
-      </div>
       <select id="font" title="フォント"></select>
-      <button id="btn-undo">元に戻す</button>
-      <button id="btn-convert" title="すべて再認識">再変換</button>
+      <button id="btn-copy" title="文章をコピー">コピー</button>
       <label class="cloud" title="クラウド連携は未実装です。設定は保存されますが、データは端末内にのみ保存されます。">
         <input type="checkbox" id="cloud"> クラウド保存
       </label>
       <span id="status" role="status"></span>
     </header>
 
-    <div id="stage">
-      <div id="page">
-        <canvas id="ink"></canvas>
-        <div id="overlay"></div>
+    <!-- 上: 変換後の文章 -->
+    <section id="doc-area">
+      <div id="doc" aria-label="変換後の文章"></div>
+      <div id="drop-caret" hidden></div>
+    </section>
+
+    <div id="divider" title="ドラッグで高さを変更"><span></span></div>
+
+    <!-- 下: 手書き欄 -->
+    <section id="pad-area">
+      <div id="pad-tools">
+        <div class="seg" id="tool-seg">
+          <button data-tool="pen">ペン</button>
+          <button data-tool="eraser">消しゴム</button>
+        </div>
+        <button id="btn-undo">元に戻す</button>
+        <button id="btn-br" title="文章に改行を入れる">改行 ↵</button>
+        <button id="btn-convert" title="待たずに変換">今すぐ変換</button>
+        <button id="btn-clear" title="手書き欄の未変換の線を消す">クリア</button>
       </div>
-    </div>
+      <div id="pad-wrap">
+        <canvas id="pad"></canvas>
+        <div id="pad-hint">ここに書くと、上に文字として追加されます</div>
+      </div>
+    </section>
   </main>
 
   <div id="fix-pop" hidden>
+    <canvas id="fix-ink" title="元の手書き"></canvas>
     <div class="cands"></div>
-    <input id="fix-input" autocomplete="off">
+    <input id="fix-input" autocomplete="off" placeholder="キーボードで修正">
     <div class="row">
       <button id="fix-ok">決定</button>
       <button id="fix-retry">再認識</button>
-      <button id="fix-del" class="danger">この行を削除</button>
+      <button id="fix-del" class="danger">削除</button>
       <button id="fix-close">閉じる</button>
     </div>
   </div>

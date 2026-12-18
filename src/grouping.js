@@ -97,31 +97,3 @@ export function regroup(strokes, blocks, opts) {
   });
   return { blocks: out, dirtyIds };
 }
-
-// ストロークを削除した後のブロック更新。空になったブロックは消す。
-export function removeStrokes(strokes, blocks, removedIds) {
-  const removed = new Set(removedIds);
-  const byId = new Map(strokes.map((s) => [s.id, s]));
-  const dirtyIds = [];
-  const out = [];
-  for (const b of blocks) {
-    if (!b.strokeIds.some((id) => removed.has(id))) { out.push(b); continue; }
-    const ids = b.strokeIds.filter((id) => !removed.has(id) && byId.has(id));
-    if (ids.length === 0) continue;
-    const bbox = ids.map((id) => strokeBBox(byId.get(id))).reduce(unionBBox);
-    out.push({ ...b, strokeIds: ids, bbox, status: 'pending', edited: false });
-    dirtyIds.push(b.id);
-  }
-  return { blocks: out, dirtyIds };
-}
-
-// 読み順（上の行から、同じ行なら左から）に並べたテキスト。
-export function noteText(blocks) {
-  return [...blocks]
-    .sort((a, b) => (Math.abs(a.bbox.y - b.bbox.y) < 0.5 * Math.min(a.bbox.h, b.bbox.h)
-      ? a.bbox.x - b.bbox.x
-      : a.bbox.y - b.bbox.y))
-    .map((b) => b.text)
-    .filter(Boolean)
-    .join('\n');
-}

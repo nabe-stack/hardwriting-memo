@@ -1,354 +1,400 @@
-import { InkCanvas, PAGE_W, hitStroke } from './ink.js';
-import { regroup, removeStrokes, noteText, newId } from './grouping.js';
+import { InkCanvas, drawThumb, hitStroke } from './ink.js';
+import { regroup, newId } from './grouping.js';
+import { DOC_VERSION, textSegment, brSegment, docText, moveSegment, readingOrder, migrateNote } from './doc.js';
 import { store, requestPersist } from './store.js';
 import { syncNote, cloudReady } from './cloud.js';
 import { FONTS, cssFamily, loadFonts } from './fonts.js';
 import { createRecognizer } from './recognizers.js';
 
 const $ = (s) => document.querySelector(s);
-const PAGE_H_MIN = 1700;
-const PAGE_H_STEP = 800;
 const PEN_WIDTH = 4;
 const ERASER_R = 14;
 
 // ---------- 設定 ----------
 const settings = Object.assign(
-  { engine: 'auto', finger: true, delay: 1200, mode: 'both', font: 'noto-sans-jp' },
+  { engine: 'auto', finger: true, delay: 1200, font: 'noto-sans-jp', split: 0.4 },
   JSON.parse(localStorage.getItem('memo-settings') || '{}'),
 );
 const saveSettings = () => localStorage.setItem('memo-settings', JSON.stringify(settings));
 
 // ---------- 状態 ----------
+// note.segments: 上部の文章、note.pad: 手書き欄の未変換の線
 let note = null;
 let tool = 'pen';
-let history = [];       // 元に戻す用 { type: 'add', id } | { type: 'erase', strokes } | { type: 'move', id, dx, dy }
-let penSeen = false;    // ペンを一度でも使ったら指の描画を無効化（手のひら誤入力対策）
+let history = [];
+let penSeen = false; // ペンを一度でも使ったら指の描画を無効化（手のひら誤入力対策）
 let idleTimer = null;
 const recTokens = new Map();
+let recognizeImpl = null; // init() で設定
 
-const ink = new InkCanvas($('#ink'));
-const overlay = $('#overlay');
-const stage = $('#stage');
+const docArea = $('#doc-area');
+const docEl = $('#doc');
+const padArea = $('#pad-area');
+const padWrap = $('#pad-wrap');
+const canvas = $('#pad');
+const pad = new InkCanvas(canvas);
 
 function blankNote() {
   const now = Date.now();
   return {
-    id: newId('n'), title: '', font: settings.font, cloud: false,
-    strokes: [], blocks: [], pageH: PAGE_H_MIN, createdAt: now, updatedAt: now,
+    id: newId('n'), version: DOC_VERSION, title: '', font: settings.font, cloud: false,
+    segments: [], pad: [], createdAt: now, updatedAt: now,
   };
 }
+const segIndex = (id) => note.segments.findIndex((s) => s.id === id);
+const segById = (id) => note.segments.find((s) => s.id === id);
+
+// ---------- レイアウト ----------
+function applySplit() {
+  docArea.style.flex = `${settings.split} 1 0`;
+  padArea.style.flex = `${1 - settings.split} 1 0`;
+}
+
+new ResizeObserver(() => {
+  pad.resize(padWrap.clientWidth, padWrap.clientHeight);
+  renderPad();
+}).observe(padWrap);
+
+// 境界線のドラッグで上下の比率を変える
+const divider = $('#divider');
+divider.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  divider.setPointerCapture(e.pointerId);
+  const top = docArea.getBoundingClientRect().top;
+  const total = docArea.offsetHeight + padArea.offsetHeight;
+  const move = (ev) => {
+    settings.split = Math.max(0.15, Math.min(0.8, (ev.clientY - top) / total));
+    applySplit();
+  };
+  const up = () => {
+    divider.removeEventListener('pointermove', move);
+    divider.removeEventListener('pointerup', up);
+    divider.removeEventListener('pointercancel', up);
+    saveSettings();
+  };
+  divider.addEventListener('pointermove', move);
+  divider.addEventListener('pointerup', up);
+  divider.addEventListener('pointercancel', up);
+});
 
 // ---------- 描画 ----------
-function layout() {
-  const w = Math.min(stage.clientWidth - 24, 1400);
-  ink.resize(w, note.pageH);
-  $('#page').style.width = `${w}px`;
-  $('#page').style.height = `${note.pageH * ink.scale}px`;
-  render();
+function renderPad() {
+  if (!note) return;
+  pad.render(note.pad);
+  $('#pad-hint').hidden = note.pad.length > 0 || note.segments.length > 0;
 }
 
-function render() {
-  const converted = new Set();
-  for (const b of note.blocks) if (b.status === 'done' && b.text) b.strokeIds.forEach((id) => converted.add(id));
-  const mode = settings.mode;
-  ink.render(note.strokes, (s) => {
-    if (!converted.has(s.id)) return 1;
-    return mode === 'ink' ? 1 : mode === 'both' ? 0.22 : 0;
-  });
-  renderOverlay();
-}
-
-const measureCtx = document.createElement('canvas').getContext('2d');
-function fitFontSize(text, family, bbox) {
-  measureCtx.font = `100px ${family}`;
-  const unit = measureCtx.measureText(text).width / 100 || 1;
-  const byWidth = bbox.w / unit;
-  return Math.max(14, Math.min(byWidth, 1.4 * Math.max(bbox.h, 24)));
-}
-
-function renderOverlay() {
-  const s = ink.scale;
-  const family = cssFamily(note.font);
-  const showText = settings.mode !== 'ink';
-  overlay.className = `${tool === 'fix' ? 'fixing' : ''}`;
-  overlay.replaceChildren();
-  for (const b of note.blocks) {
-    if (!showText && tool !== 'fix') continue;
-    const el = document.createElement('div');
-    el.className = `blk ${b.status}`;
-    el.dataset.id = b.id;
-    const fs = b.text ? fitFontSize(b.text, family, b.bbox) : b.bbox.h;
-    // テキストは手書きの行の縦中央に合わせる
-    const top = b.bbox.y + b.bbox.h / 2 - fs * 0.65;
-    Object.assign(el.style, {
-      left: `${b.bbox.x * s}px`,
-      top: `${top * s}px`,
-      minWidth: `${b.bbox.w * s}px`,
-      fontSize: `${fs * s}px`,
-      fontFamily: family,
-    });
-    el.textContent = showText ? (b.status === 'error' ? '⚠ 認識失敗' : b.text) : '';
-    if (!showText) el.style.height = `${fs * 1.3 * s}px`;
-    overlay.appendChild(el);
+function renderDoc() {
+  docEl.style.fontFamily = cssFamily(note.font);
+  const els = note.segments.map((s) => {
+    const el = document.createElement('span');
+    el.className = `seg ${s.type} ${s.status || ''}`;
+    el.dataset.id = s.id;
+    if (s.type === 'br') {
+      el.textContent = '↵';
+      return [el, document.createElement('br')];
+    }
+    el.textContent = s.status === 'error' ? '⚠' : s.status === 'pending' && !s.text ? '…' : s.text;
+    return [el];
+  }).flat();
+  if (!els.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = '変換した文字がここに並びます。タップで修正、ドラッグで並べ替えできます。';
+    els.push(p);
   }
+  docEl.replaceChildren(...els);
 }
 
-// ---------- 入力 ----------
-const canvas = $('#ink');
-let cur = null;           // 描画中のストローク
-let scrollTouch = null;   // 指でスクロール中
+function render() { renderDoc(); renderPad(); }
+
+// ---------- 手書き欄の入力 ----------
+let cur = null;
 
 function canDraw(e) {
   if (e.pointerType === 'pen') { penSeen = true; return true; }
   if (e.pointerType === 'touch') return settings.finger && !penSeen;
-  return true; // mouse
+  return true;
 }
-
-function pressure(e) {
-  return e.pointerType === 'mouse' || !e.pressure ? 0.5 : e.pressure;
-}
+const pressure = (e) => (e.pointerType === 'mouse' || !e.pressure ? 0.5 : e.pressure);
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (tool === 'fix') return;
-  if (!canDraw(e)) {
-    if (e.pointerType === 'touch') scrollTouch = { id: e.pointerId, y: e.clientY, x: e.clientX };
-    return;
-  }
-  if (cur) return; // 2 本目の指などは無視
+  if (cur || !canDraw(e)) return;
   e.preventDefault();
   canvas.setPointerCapture(e.pointerId);
   clearTimeout(idleTimer);
-  const [x, y] = ink.toPage(e);
+  closeFix();
+  const [x, y] = pad.toPage(e);
   if (tool === 'eraser') {
     cur = { eraser: true, pointerId: e.pointerId, removed: [] };
     eraseAt(x, y);
     return;
   }
-  cur = {
-    id: newId('s'), pointerId: e.pointerId, color: '#1f2a44', width: PEN_WIDTH,
-    points: [[x, y, Date.now(), pressure(e)]],
-  };
-  ink.drawStroke(cur);
+  cur = { id: newId('s'), pointerId: e.pointerId, color: '#1f2a44', width: PEN_WIDTH, points: [[x, y, Date.now(), pressure(e)]] };
+  $('#pad-hint').hidden = true;
+  pad.drawStroke(cur);
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (scrollTouch && e.pointerId === scrollTouch.id) {
-    stage.scrollBy(scrollTouch.x - e.clientX, scrollTouch.y - e.clientY);
-    scrollTouch.x = e.clientX; scrollTouch.y = e.clientY;
-    return;
-  }
   if (!cur || e.pointerId !== cur.pointerId) return;
-  const events = e.getCoalescedEvents?.() ?? [e];
-  for (const ev of events) {
-    const [x, y] = ink.toPage(ev);
+  for (const ev of e.getCoalescedEvents?.() ?? [e]) {
+    const [x, y] = pad.toPage(ev);
     if (cur.eraser) { eraseAt(x, y); continue; }
     const last = cur.points[cur.points.length - 1];
     if (Math.hypot(x - last[0], y - last[1]) < 0.8) continue;
     cur.points.push([x, y, Date.now(), pressure(ev)]);
-    ink.drawStroke(cur, 1, cur.points.length - 1);
+    pad.drawStroke(cur, cur.points.length - 1);
   }
 });
 
-function endPointer(e) {
-  if (scrollTouch && e.pointerId === scrollTouch.id) { scrollTouch = null; return; }
+function endStroke(e) {
   if (!cur || e.pointerId !== cur.pointerId) return;
   const done = cur;
   cur = null;
   if (done.eraser) {
-    if (done.removed.length) {
-      history.push({ type: 'erase', strokes: done.removed });
-      const r = removeStrokes(note.strokes, note.blocks, done.removed.map((s) => s.id));
-      note.blocks = r.blocks;
-      changed();
-      r.dirtyIds.forEach(recognizeBlock);
-    }
+    if (done.removed.length) { history.push({ type: 'pad-restore', strokes: done.removed }); changed(); }
+    if (note.pad.length) scheduleConvert();
     return;
   }
   const { pointerId, ...stroke } = done;
-  note.strokes.push(stroke);
+  note.pad.push(stroke);
   history.push({ type: 'add', id: stroke.id });
-  growPageIfNeeded(stroke);
   changed({ render: false });
   scheduleConvert();
 }
-canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('pointerup', endStroke);
+canvas.addEventListener('pointercancel', endStroke);
 
 function eraseAt(x, y) {
-  const hit = note.strokes.filter((s) => hitStroke(s, x, y, ERASER_R));
+  const hit = note.pad.filter((s) => hitStroke(s, x, y, ERASER_R));
   if (!hit.length) return;
   const ids = new Set(hit.map((s) => s.id));
-  note.strokes = note.strokes.filter((s) => !ids.has(s.id));
+  note.pad = note.pad.filter((s) => !ids.has(s.id));
   cur.removed.push(...hit);
-  render();
+  renderPad();
 }
 
-function growPageIfNeeded(stroke) {
-  const maxY = Math.max(...stroke.points.map((p) => p[1]));
-  if (maxY > note.pageH - 300) {
-    note.pageH += PAGE_H_STEP;
-    layout();
-  }
-}
-
-// ---------- 変換（書き終わって一定時間ペンが止まったら自動） ----------
+// ---------- 変換（ペンが止まったら自動） ----------
 function scheduleConvert() {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(convertPending, settings.delay);
+  idleTimer = setTimeout(convertPad, settings.delay);
 }
 
-function convertPending() {
-  const r = regroup(note.strokes, note.blocks);
-  note.blocks = r.blocks;
-  render();
-  r.dirtyIds.forEach(recognizeBlock);
+function convertPad() {
+  clearTimeout(idleTimer);
+  if (!note.pad.length) return;
+  const strokes = note.pad;
+  const byId = new Map(strokes.map((s) => [s.id, s]));
+  const { blocks } = regroup(strokes, []);
+  const segs = readingOrder(blocks).map((b) => textSegment(b.strokeIds.map((id) => byId.get(id)), b.bbox));
+  note.segments.push(...segs);
+  note.pad = [];
+  history.push({ type: 'convert', ids: segs.map((s) => s.id), strokes });
+  changed();
+  docArea.scrollTop = docArea.scrollHeight;
+  segs.forEach((s) => recognizeSeg(s.id));
 }
 
-let recognizeImpl = null; // init() で設定
-
-async function recognizeBlock(id) {
+async function recognizeSeg(id) {
   const noteId = note.id;
   const token = (recTokens.get(id) ?? 0) + 1;
   recTokens.set(id, token);
-  const b = note.blocks.find((x) => x.id === id);
-  if (!b) return;
-  b.status = 'pending';
-  const strokes = b.strokeIds.map((sid) => note.strokes.find((s) => s.id === sid)).filter(Boolean);
-  const bbox = b.bbox;
+  const seg = segById(id);
+  if (!seg || seg.type !== 'text') return;
+  seg.status = 'pending';
+  renderDoc();
   let result, error;
   try {
-    result = await recognizeImpl(strokes, bbox);
+    result = await recognizeImpl(seg.strokes, seg.bbox);
   } catch (e) {
     error = e;
   }
   if (note.id !== noteId || recTokens.get(id) !== token) return; // 古い結果は捨てる
-  const blk = note.blocks.find((x) => x.id === id);
-  if (!blk) return;
+  const s = segById(id);
+  if (!s) return;
   if (error || !result.text) {
-    blk.status = 'error';
+    s.status = 'error';
     setStatus(error ? `認識できませんでした: ${error.message}` : '文字として認識できませんでした');
   } else {
-    Object.assign(blk, { text: result.text, candidates: result.candidates, status: 'done', edited: false });
+    Object.assign(s, { text: result.text, candidates: result.candidates, status: 'done', edited: false });
   }
-  changed();
+  changed({ pad: false });
 }
 
-// ---------- 修正（候補の選択・手入力） ----------
-const pop = $('#fix-pop');
-let fixId = null;
-
-// タップで修正ポップアップ、ドラッグで行（手書き＋文字）を移動
+// ---------- 文章: タップで修正、ドラッグで並べ替え ----------
 const DRAG_START_PX = 8;
+const LONG_PRESS_MS = 350;
+const caret = $('#drop-caret');
 let drag = null;
 
-overlay.addEventListener('pointerdown', (e) => {
-  const el = e.target.closest('.blk');
-  if (!el || tool !== 'fix' || drag) return;
-  const b = note.blocks.find((x) => x.id === el.dataset.id);
-  if (!b) return;
-  e.preventDefault();
-  const ids = new Set(b.strokeIds);
-  drag = {
-    pointerId: e.pointerId, id: b.id, x0: e.clientX, y0: e.clientY, moved: false, dx: 0, dy: 0,
-    bbox: { ...b.bbox },
-    strokes: note.strokes.filter((s) => ids.has(s.id)).map((s) => ({ s, pts: s.points.map((p) => [...p]) })),
-  };
+docEl.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.seg');
+  if (!el || drag) return;
+  // 指は長押しでドラッグ開始（そのまま動かすと文章をスクロール）。ペンとマウスはすぐドラッグできる。
+  drag = { id: el.dataset.id, el, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, armed: e.pointerType !== 'touch', active: false, cancelled: false };
+  if (!drag.armed) {
+    drag.timer = setTimeout(() => {
+      if (!drag || drag.cancelled) return;
+      drag.armed = true;
+      el.classList.add('lift');
+      navigator.vibrate?.(10);
+    }, LONG_PRESS_MS);
+  } else {
+    e.preventDefault();
+  }
 });
 
+// ドラッグ中はスクロールさせない（iOS は touchmove を止める必要がある）
+document.addEventListener('touchmove', (e) => { if (drag?.armed && !drag.cancelled) e.preventDefault(); }, { passive: false });
+
 addEventListener('pointermove', (e) => {
-  if (!drag || e.pointerId !== drag.pointerId) return;
-  const cx = e.clientX - drag.x0, cy = e.clientY - drag.y0;
-  if (!drag.moved && Math.hypot(cx, cy) < DRAG_START_PX) return;
-  if (!drag.moved) { drag.moved = true; closeFix(); }
+  if (!drag || e.pointerId !== drag.pointerId || drag.cancelled) return;
+  const dist = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0);
+  if (!drag.armed) {
+    if (dist > DRAG_START_PX) { drag.cancelled = true; clearTimeout(drag.timer); } // スクロールとみなす
+    return;
+  }
+  if (!drag.active) {
+    if (dist < DRAG_START_PX) return;
+    drag.active = true;
+    closeFix();
+    drag.el.classList.add('dragging');
+    drag.ghost = drag.el.cloneNode(true);
+    drag.ghost.className = 'seg ghost';
+    drag.ghost.style.fontFamily = cssFamily(note.font);
+    document.body.appendChild(drag.ghost);
+  }
   e.preventDefault();
-  // ページの外に出ないようにする
-  const { bbox } = drag;
-  const dx = Math.max(-bbox.x, Math.min(PAGE_W - bbox.x - bbox.w, cx / ink.scale));
-  const dy = Math.max(-bbox.y, cy / ink.scale);
-  moveBlock(drag, dx, dy);
+  drag.ghost.style.left = `${e.clientX + 8}px`;
+  drag.ghost.style.top = `${e.clientY - 36}px`;
+  drag.to = dropTarget(e.clientX, e.clientY);
   autoScroll(e.clientY);
 }, { passive: false });
 
-function endDrag(e) {
+function endDrag(e, cancel = false) {
   if (!drag || e.pointerId !== drag.pointerId) return;
   const d = drag;
   drag = null;
-  if (!d.moved) {
-    const el = overlay.querySelector(`.blk[data-id="${d.id}"]`);
-    if (el) openFix(d.id, el.getBoundingClientRect());
+  clearTimeout(d.timer);
+  d.el.classList.remove('lift', 'dragging');
+  d.ghost?.remove();
+  caret.hidden = true;
+  if (d.active) {
+    if (cancel || d.to == null) return;
+    const from = segIndex(d.id);
+    const before = note.segments.map((s) => s.id);
+    const next = moveSegment(note.segments, from, d.to);
+    if (next !== note.segments) {
+      note.segments = next;
+      history.push({ type: 'order', ids: before });
+      changed({ pad: false });
+    }
     return;
   }
-  if (d.dx || d.dy) history.push({ type: 'move', id: d.id, dx: d.dx, dy: d.dy });
-  const bottom = d.bbox.y + d.bbox.h + d.dy;
-  if (bottom > note.pageH - 300) { note.pageH += PAGE_H_STEP; layout(); }
-  changed();
+  if (!d.cancelled && !cancel) openFix(d.id, d.el.getBoundingClientRect());
 }
-addEventListener('pointerup', endDrag);
-addEventListener('pointercancel', endDrag);
+addEventListener('pointerup', (e) => endDrag(e));
+addEventListener('pointercancel', (e) => endDrag(e, true));
 
-// 移動開始時点の座標から (dx, dy) ずらした位置に置く
-function moveBlock(d, dx, dy) {
-  const b = note.blocks.find((x) => x.id === d.id);
-  if (!b) return;
-  d.dx = dx; d.dy = dy;
-  for (const { s, pts } of d.strokes) s.points = pts.map(([x, y, t, p]) => [x + dx, y + dy, t, p]);
-  b.bbox = { ...d.bbox, x: d.bbox.x + dx, y: d.bbox.y + dy };
-  render();
+// ポインタ位置から差し込み位置（移動前の並びでのインデックス）を求め、キャレットを表示する
+function dropTarget(x, y) {
+  let best = null;
+  docEl.querySelectorAll('.seg').forEach((el) => {
+    if (el.dataset.id === drag.id) return;
+    const r = el.getBoundingClientRect();
+    const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+    const score = dy * 1000 + dx;
+    if (!best || score < best.score) best = { el, r, score };
+  });
+  if (!best) { caret.hidden = true; return null; }
+  const i = segIndex(best.el.dataset.id);
+  const after = x > best.r.left + best.r.width / 2;
+  const area = docArea.getBoundingClientRect();
+  Object.assign(caret.style, {
+    left: `${(after ? best.r.right : best.r.left) - area.left + docArea.scrollLeft - 1}px`,
+    top: `${best.r.top - area.top + docArea.scrollTop}px`,
+    height: `${best.r.height}px`,
+  });
+  caret.hidden = false;
+  return after ? i + 1 : i;
 }
 
-function autoScroll(clientY) {
-  const r = stage.getBoundingClientRect();
-  if (clientY > r.bottom - 40) stage.scrollBy(0, 12);
-  else if (clientY < r.top + 40) stage.scrollBy(0, -12);
+function autoScroll(y) {
+  const r = docArea.getBoundingClientRect();
+  if (y > r.bottom - 30) docArea.scrollBy(0, 10);
+  else if (y < r.top + 30) docArea.scrollBy(0, -10);
 }
 
-function shiftBlock(id, dx, dy) {
-  const b = note.blocks.find((x) => x.id === id);
-  if (!b) return;
-  const ids = new Set(b.strokeIds);
-  for (const s of note.strokes) if (ids.has(s.id)) s.points = s.points.map(([x, y, t, p]) => [x + dx, y + dy, t, p]);
-  b.bbox = { ...b.bbox, x: b.bbox.x + dx, y: b.bbox.y + dy };
-}
+// ---------- 修正ポップアップ ----------
+const pop = $('#fix-pop');
+let fixId = null;
 
 function openFix(id, rect) {
-  const b = note.blocks.find((x) => x.id === id);
-  if (!b) return;
+  const s = segById(id);
+  if (!s) return;
   fixId = id;
-  const cands = pop.querySelector('.cands');
-  cands.replaceChildren(...(b.candidates || []).map((c) => {
-    const btn = document.createElement('button');
-    btn.textContent = c;
-    btn.onclick = () => applyFix(c);
-    return btn;
-  }));
-  $('#fix-input').value = b.text;
+  const isText = s.type === 'text';
+  pop.classList.toggle('br-only', !isText);
+  if (isText) {
+    drawThumb($('#fix-ink'), s.strokes, s.bbox, 396, 110);
+    pop.querySelector('.cands').replaceChildren(...(s.candidates || []).map((c) => {
+      const b = document.createElement('button');
+      b.textContent = c;
+      b.onclick = () => applyFix(c);
+      return b;
+    }));
+    $('#fix-input').value = s.text;
+  }
+  $('#fix-del').textContent = isText ? '削除' : '改行を削除';
   pop.hidden = false;
-  const top = Math.min(rect.bottom + 8, innerHeight - pop.offsetHeight - 8);
+  const below = rect.bottom + 8;
+  const top = below + pop.offsetHeight < innerHeight ? below : rect.top - pop.offsetHeight - 8;
   pop.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - pop.offsetWidth - 8))}px`;
   pop.style.top = `${Math.max(8, top)}px`;
 }
 
 function applyFix(text) {
-  const b = note.blocks.find((x) => x.id === fixId);
-  if (b && text.trim()) Object.assign(b, { text: text.trim(), status: 'done', edited: true });
+  const s = segById(fixId);
+  const t = text.trim();
+  if (s && t && t !== s.text) {
+    history.push({ type: 'edit', id: s.id, prev: { text: s.text, candidates: s.candidates, status: s.status, edited: s.edited } });
+    Object.assign(s, { text: t, status: 'done', edited: true });
+    changed({ pad: false });
+  }
   closeFix();
-  changed();
 }
 function closeFix() { pop.hidden = true; fixId = null; }
 
 $('#fix-ok').onclick = () => applyFix($('#fix-input').value);
 $('#fix-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) applyFix(e.target.value); });
 $('#fix-close').onclick = closeFix;
-$('#fix-retry').onclick = () => { const id = fixId; closeFix(); recognizeBlock(id); render(); };
+$('#fix-retry').onclick = () => { const id = fixId; closeFix(); recognizeSeg(id); };
 $('#fix-del').onclick = () => {
-  const b = note.blocks.find((x) => x.id === fixId);
+  const i = segIndex(fixId);
   closeFix();
-  if (!b) return;
-  const ids = new Set(b.strokeIds);
-  const removed = note.strokes.filter((s) => ids.has(s.id));
-  note.strokes = note.strokes.filter((s) => !ids.has(s.id));
-  note.blocks = note.blocks.filter((x) => x.id !== b.id);
-  history.push({ type: 'erase', strokes: removed });
+  if (i < 0) return;
+  history.push({ type: 'delete', seg: note.segments[i], index: i });
+  note.segments = note.segments.filter((_, j) => j !== i);
+  changed();
+};
+docArea.addEventListener('scroll', closeFix);
+
+// ---------- 手書き欄のボタン ----------
+$('#btn-br').onclick = () => {
+  convertPad();
+  const s = brSegment();
+  note.segments.push(s);
+  history.push({ type: 'insert', id: s.id });
+  changed({ pad: false });
+  docArea.scrollTop = docArea.scrollHeight;
+};
+$('#btn-convert').onclick = convertPad;
+$('#btn-clear').onclick = () => {
+  if (!note.pad.length) return;
+  clearTimeout(idleTimer);
+  history.push({ type: 'pad-restore', strokes: note.pad });
+  note.pad = [];
   changed();
 };
 
@@ -356,128 +402,57 @@ $('#fix-del').onclick = () => {
 $('#btn-undo').onclick = () => {
   const h = history.pop();
   if (!h) return;
-  if (h.type === 'move') {
-    shiftBlock(h.id, -h.dx, -h.dy);
-    changed();
-  } else if (h.type === 'add') {
-    note.strokes = note.strokes.filter((s) => s.id !== h.id);
-    const r = removeStrokes(note.strokes, note.blocks, [h.id]);
-    note.blocks = r.blocks;
-    changed();
-    r.dirtyIds.forEach(recognizeBlock);
-  } else {
-    note.strokes.push(...h.strokes);
-    changed();
-    convertPending();
-  }
-};
-
-$('#btn-convert').onclick = () => {
   clearTimeout(idleTimer);
-  convertPending();
-  note.blocks.forEach((b) => recognizeBlock(b.id));
-};
-
-// ---------- 保存 ----------
-let saveTimer = null;
-function changed({ render: doRender = true } = {}) {
-  if (doRender) render();
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 400);
-}
-
-async function save() {
-  saveTimer = null;
-  if (!note.strokes.length && !note.title) return; // 空のメモは保存しない
-  note.updatedAt = Date.now();
-  await store.put(structuredClone(note));
-  const r = await syncNote(note);
-  if (r.error) setStatus(`クラウド保存に失敗: ${r.error.message}`);
-  refreshList();
-}
-
-// ---------- メモ一覧 ----------
-async function refreshList() {
-  const notes = await store.list();
-  const ul = $('#note-list');
-  ul.replaceChildren(...notes.map((n) => {
-    const li = document.createElement('li');
-    li.className = n.id === note.id ? 'active' : '';
-    const title = n.title || noteText(n.blocks).split('\n')[0] || '無題';
-    const date = new Date(n.updatedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' });
-    li.innerHTML = '<div class="t"></div><div class="d"></div><button class="del" title="削除">🗑</button>';
-    li.querySelector('.t').textContent = title;
-    li.querySelector('.d').textContent = date + (n.cloud ? ' ☁' : '');
-    li.onclick = () => openNote(n.id);
-    li.querySelector('.del').onclick = async (ev) => {
-      ev.stopPropagation();
-      if (!confirm(`「${title}」を削除しますか？`)) return;
-      await store.remove(n.id);
-      if (n.id === note.id) setNote(blankNote());
-      refreshList();
-    };
-    return li;
-  }));
-}
-
-async function openNote(id) {
-  await flushSave();
-  const n = await store.get(id);
-  if (n) setNote(n);
-  document.body.classList.remove('side-open');
-}
-
-async function flushSave() {
-  if (saveTimer) { clearTimeout(saveTimer); await save(); }
-}
-
-function setNote(n) {
-  // 前回の変換待ちや認識中だったブロックは再認識する
-  note = n;
-  history = [];
-  recTokens.clear();
+  switch (h.type) {
+    case 'add': note.pad = note.pad.filter((s) => s.id !== h.id); break;
+    case 'pad-restore': note.pad.push(...h.strokes); break;
+    case 'convert': // 変換を取り消して手書き欄に戻す
+      note.segments = note.segments.filter((s) => !h.ids.includes(s.id));
+      note.pad.push(...h.strokes);
+      break;
+    case 'insert': note.segments = note.segments.filter((s) => s.id !== h.id); break;
+    case 'delete': note.segments.splice(Math.min(h.index, note.segments.length), 0, h.seg); break;
+    case 'order': {
+      const m = new Map(note.segments.map((s) => [s.id, s]));
+      note.segments = h.ids.map((id) => m.get(id)).filter(Boolean);
+      break;
+    }
+    case 'edit': Object.assign(segById(h.id) ?? {}, h.prev); break;
+  }
   closeFix();
-  $('#title').value = note.title;
-  $('#font').value = note.font;
-  $('#cloud').checked = note.cloud;
-  layout();
-  refreshList();
-  note.blocks.filter((b) => b.status === 'pending').forEach((b) => recognizeBlock(b.id));
-  if (note.strokes.some((s) => !note.blocks.some((b) => b.strokeIds.includes(s.id)))) convertPending();
-}
-
-$('#btn-new').onclick = async () => {
-  await flushSave();
-  setNote(blankNote());
-  document.body.classList.remove('side-open');
+  changed();
 };
-$('#btn-side').onclick = () => document.body.classList.toggle('side-open');
-$('#title').addEventListener('input', (e) => { note.title = e.target.value; changed({ render: false }); });
 
 // ---------- ツールバー ----------
-function bindSeg(sel, attr, get, set) {
-  const seg = $(sel);
-  const sync = () => seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset[attr] === get()));
-  seg.addEventListener('click', (e) => {
-    const v = e.target.closest('button')?.dataset[attr];
-    if (v) { set(v); sync(); }
-  });
-  sync();
-}
-bindSeg('#tool-seg', 'tool', () => tool, (v) => {
+$('#tool-seg').addEventListener('click', (e) => {
+  const v = e.target.closest('button')?.dataset.tool;
+  if (!v) return;
   tool = v;
   canvas.dataset.tool = v;
-  closeFix();
-  render();
+  syncToolSeg();
 });
-bindSeg('#mode-seg', 'mode', () => settings.mode, (v) => { settings.mode = v; saveSettings(); render(); });
+const syncToolSeg = () => $('#tool-seg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
+
+$('#btn-copy').onclick = async () => {
+  const text = docText(note.segments);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  setStatus('文章をコピーしました');
+};
 
 const fontSel = $('#font');
 fontSel.replaceChildren(...FONTS.map((f) => new Option(f.label, f.id)));
 fontSel.onchange = () => {
   note.font = settings.font = fontSel.value;
   saveSettings();
-  changed();
+  changed({ pad: false });
 };
 
 $('#cloud').onchange = (e) => {
@@ -502,11 +477,82 @@ function setStatus(msg) {
 }
 addEventListener('online', () => setStatus('オンラインに戻りました'));
 addEventListener('offline', () => setStatus('オフラインです（端末内の認識を使います）'));
-
-let resizeTimer;
-addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(layout, 150); });
-document.fonts?.addEventListener('loadingdone', () => renderOverlay());
 addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+
+// ---------- 保存 ----------
+let saveTimer = null;
+function changed({ render: doRender = true, pad: doPad = true } = {}) {
+  if (doRender) { renderDoc(); if (doPad) renderPad(); }
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 400);
+}
+
+async function save() {
+  saveTimer = null;
+  if (!note.segments.length && !note.pad.length && !note.title) return; // 空のメモは保存しない
+  note.updatedAt = Date.now();
+  await store.put(structuredClone(note));
+  const r = await syncNote(note);
+  if (r.error) setStatus(`クラウド保存に失敗: ${r.error.message}`);
+  refreshList();
+}
+async function flushSave() {
+  if (saveTimer) { clearTimeout(saveTimer); await save(); }
+}
+
+// ---------- メモ一覧 ----------
+async function refreshList() {
+  const notes = await store.list();
+  $('#note-list').replaceChildren(...notes.map((raw) => {
+    const n = migrateNote(raw);
+    const li = document.createElement('li');
+    li.className = n.id === note.id ? 'active' : '';
+    const title = n.title || docText(n.segments).split('\n')[0] || '無題';
+    const date = new Date(n.updatedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' });
+    li.innerHTML = '<div class="t"></div><div class="d"></div><button class="del" title="削除">🗑</button>';
+    li.querySelector('.t').textContent = title;
+    li.querySelector('.d').textContent = date + (n.cloud ? ' ☁' : '');
+    li.onclick = () => openNote(n.id);
+    li.querySelector('.del').onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!confirm(`「${title}」を削除しますか？`)) return;
+      await store.remove(n.id);
+      if (n.id === note.id) setNote(blankNote());
+      refreshList();
+    };
+    return li;
+  }));
+}
+
+async function openNote(id) {
+  await flushSave();
+  const n = await store.get(id);
+  if (n) setNote(n);
+  document.body.classList.remove('side-open');
+}
+
+function setNote(n) {
+  note = migrateNote(n);
+  history = [];
+  recTokens.clear();
+  clearTimeout(idleTimer);
+  closeFix();
+  $('#title').value = note.title;
+  $('#font').value = note.font;
+  $('#cloud').checked = note.cloud;
+  render();
+  refreshList();
+  // 前回認識中だったものは認識し直す
+  note.segments.filter((s) => s.type === 'text' && s.status === 'pending').forEach((s) => recognizeSeg(s.id));
+}
+
+$('#btn-new').onclick = async () => {
+  await flushSave();
+  setNote(blankNote());
+  document.body.classList.remove('side-open');
+};
+$('#btn-side').onclick = () => document.body.classList.toggle('side-open');
+$('#title').addEventListener('input', (e) => { note.title = e.target.value; changed({ render: false }); });
 
 // ---------- 起動 ----------
 async function init() {
@@ -525,6 +571,8 @@ async function init() {
   $('#engine-info').textContent = info.join(' / ');
 
   canvas.dataset.tool = tool;
+  syncToolSeg();
+  applySplit();
   const notes = await store.list();
   setNote(notes[0] ?? blankNote());
   requestPersist();

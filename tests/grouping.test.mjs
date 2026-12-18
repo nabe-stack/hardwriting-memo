@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { regroup, removeStrokes, sameLine, noteText } from '../src/grouping.js';
+import { regroup, sameLine } from '../src/grouping.js';
 
 // (x, y) を左上とする w×h の矩形を斜めになぞるストローク
 const st = (id, x, y, w = 40, h = 40) => ({ id, width: 4, points: [[x, y, 0, 0.5], [x + w, y + h, 10, 0.5]] });
@@ -52,21 +52,7 @@ test('変更のないブロックは再認識対象にならない', () => {
   assert.notEqual(dirtyIds[0], first[0].id);
 });
 
-test('ストローク削除でブロックが縮み、空なら消える', () => {
-  const strokes = [st('a', 100, 100), st('b', 150, 100), st('c', 100, 300)];
-  const { blocks } = regroup(strokes, []);
-  const left = strokes.filter((s) => s.id !== 'b' && s.id !== 'c');
-  const r = removeStrokes(left, blocks, ['b', 'c']);
-  assert.equal(r.blocks.length, 1);
-  assert.deepEqual(r.blocks[0].strokeIds, ['a']);
-  assert.equal(r.dirtyIds.length, 1);
-});
 
 test('sameLine: 縦にずれた同じ大きさの文字は別行', () => {
   assert.equal(sameLine({ x: 0, y: 0, w: 40, h: 40 }, { x: 50, y: 35, w: 40, h: 40 }), false);
-});
-
-test('noteText は上から、同じ高さなら左から並べる', () => {
-  const b = (text, x, y) => ({ text, bbox: { x, y, w: 40, h: 40 } });
-  assert.equal(noteText([b('下', 0, 200), b('右', 300, 0), b('左', 0, 5)]), '左\n右\n下');
 });
