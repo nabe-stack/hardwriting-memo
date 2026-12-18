@@ -61,6 +61,38 @@ await page.locator('#fix-pop .cands button', { hasText: 'Hello' }).click();
 assert.equal(await page.locator('.blk').first().textContent(), 'Hello');
 console.log('✔ 認識候補から修正できる');
 
+// ドラッグで移動（手書きと文字が一緒に動く）
+const blk = page.locator('.blk').first();
+const before = await blk.boundingBox();
+const inkSum = () => page.evaluate(() => {
+  const c = document.querySelector('#ink');
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height / 2).data;
+  let sx = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && d[i] < 200 && d[i + 2] < 230) { sx += (i / 4) % c.width; n++; }
+  return n ? sx / n : 0;
+});
+const inkX0 = await inkSum();
+await page.mouse.move(before.x + 10, before.y + 10);
+await page.mouse.down();
+for (let i = 1; i <= 10; i++) await page.mouse.move(before.x + 10 + 30 * i, before.y + 10 + 10 * i);
+await page.mouse.up();
+const after = await blk.boundingBox();
+assert.ok(Math.abs(after.x - before.x - 300) < 3 && Math.abs(after.y - before.y - 100) < 3, `文字が移動する ${JSON.stringify([before, after])}`);
+assert.ok(await page.locator('#fix-pop').isHidden(), 'ドラッグでは修正画面を開かない');
+assert.ok((await inkSum()) > inkX0 + 50, '手書きも一緒に移動する');
+console.log('✔ ドラッグで行（手書き＋文字）を移動できる');
+
+await page.click('#btn-undo');
+const back = await page.locator('.blk').first().boundingBox();
+assert.ok(Math.abs(back.x - before.x) < 1 && Math.abs(back.y - before.y) < 1);
+console.log('✔ 移動を元に戻せる');
+
+// 移動して保存 → 再読み込み後も位置が残る
+await page.mouse.move(before.x + 10, before.y + 10);
+await page.mouse.down();
+await page.mouse.move(before.x + 110, before.y + 10, { steps: 5 });
+await page.mouse.up();
+
 // 手書きは残る（重ねモードでは薄く表示）
 const inkPixels = await page.evaluate(() => {
   const c = document.querySelector('#ink');
@@ -81,6 +113,7 @@ await page.reload();
 await page.waitForFunction(() => document.querySelectorAll('.blk').length === 2, null, { timeout: 5000 });
 assert.equal(await page.locator('.blk').first().textContent(), 'Hello');
 assert.equal(await page.locator('#font').inputValue(), 'klee-one');
+assert.ok(Math.abs((await page.locator('.blk').first().boundingBox()).x - before.x - 100) < 3, '移動後の位置が保存される');
 assert.equal(await page.locator('#note-list li').count(), 1);
 console.log('✔ 端末内（IndexedDB）に保存され、再読み込み後も残る');
 

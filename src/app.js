@@ -1,4 +1,4 @@
-import { InkCanvas, hitStroke } from './ink.js';
+import { InkCanvas, PAGE_W, hitStroke } from './ink.js';
 import { regroup, removeStrokes, noteText, newId } from './grouping.js';
 import { store, requestPersist } from './store.js';
 import { syncNote, cloudReady } from './cloud.js';
@@ -21,7 +21,7 @@ const saveSettings = () => localStorage.setItem('memo-settings', JSON.stringify(
 // ---------- 状態 ----------
 let note = null;
 let tool = 'pen';
-let history = [];       // 元に戻す用 { type: 'add', id } | { type: 'erase', strokes }
+let history = [];       // 元に戻す用 { type: 'add', id } | { type: 'erase', strokes } | { type: 'move', id, dx, dy }
 let penSeen = false;    // ペンを一度でも使ったら指の描画を無効化（手のひら誤入力対策）
 let idleTimer = null;
 const recTokens = new Map();
@@ -237,12 +237,78 @@ async function recognizeBlock(id) {
 const pop = $('#fix-pop');
 let fixId = null;
 
+// タップで修正ポップアップ、ドラッグで行（手書き＋文字）を移動
+const DRAG_START_PX = 8;
+let drag = null;
+
 overlay.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.blk');
-  if (!el || tool !== 'fix') return;
+  if (!el || tool !== 'fix' || drag) return;
+  const b = note.blocks.find((x) => x.id === el.dataset.id);
+  if (!b) return;
   e.preventDefault();
-  openFix(el.dataset.id, el.getBoundingClientRect());
+  const ids = new Set(b.strokeIds);
+  drag = {
+    pointerId: e.pointerId, id: b.id, x0: e.clientX, y0: e.clientY, moved: false, dx: 0, dy: 0,
+    bbox: { ...b.bbox },
+    strokes: note.strokes.filter((s) => ids.has(s.id)).map((s) => ({ s, pts: s.points.map((p) => [...p]) })),
+  };
 });
+
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const cx = e.clientX - drag.x0, cy = e.clientY - drag.y0;
+  if (!drag.moved && Math.hypot(cx, cy) < DRAG_START_PX) return;
+  if (!drag.moved) { drag.moved = true; closeFix(); }
+  e.preventDefault();
+  // ページの外に出ないようにする
+  const { bbox } = drag;
+  const dx = Math.max(-bbox.x, Math.min(PAGE_W - bbox.x - bbox.w, cx / ink.scale));
+  const dy = Math.max(-bbox.y, cy / ink.scale);
+  moveBlock(drag, dx, dy);
+  autoScroll(e.clientY);
+}, { passive: false });
+
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const d = drag;
+  drag = null;
+  if (!d.moved) {
+    const el = overlay.querySelector(`.blk[data-id="${d.id}"]`);
+    if (el) openFix(d.id, el.getBoundingClientRect());
+    return;
+  }
+  if (d.dx || d.dy) history.push({ type: 'move', id: d.id, dx: d.dx, dy: d.dy });
+  const bottom = d.bbox.y + d.bbox.h + d.dy;
+  if (bottom > note.pageH - 300) { note.pageH += PAGE_H_STEP; layout(); }
+  changed();
+}
+addEventListener('pointerup', endDrag);
+addEventListener('pointercancel', endDrag);
+
+// 移動開始時点の座標から (dx, dy) ずらした位置に置く
+function moveBlock(d, dx, dy) {
+  const b = note.blocks.find((x) => x.id === d.id);
+  if (!b) return;
+  d.dx = dx; d.dy = dy;
+  for (const { s, pts } of d.strokes) s.points = pts.map(([x, y, t, p]) => [x + dx, y + dy, t, p]);
+  b.bbox = { ...d.bbox, x: d.bbox.x + dx, y: d.bbox.y + dy };
+  render();
+}
+
+function autoScroll(clientY) {
+  const r = stage.getBoundingClientRect();
+  if (clientY > r.bottom - 40) stage.scrollBy(0, 12);
+  else if (clientY < r.top + 40) stage.scrollBy(0, -12);
+}
+
+function shiftBlock(id, dx, dy) {
+  const b = note.blocks.find((x) => x.id === id);
+  if (!b) return;
+  const ids = new Set(b.strokeIds);
+  for (const s of note.strokes) if (ids.has(s.id)) s.points = s.points.map(([x, y, t, p]) => [x + dx, y + dy, t, p]);
+  b.bbox = { ...b.bbox, x: b.bbox.x + dx, y: b.bbox.y + dy };
+}
 
 function openFix(id, rect) {
   const b = note.blocks.find((x) => x.id === id);
@@ -290,7 +356,10 @@ $('#fix-del').onclick = () => {
 $('#btn-undo').onclick = () => {
   const h = history.pop();
   if (!h) return;
-  if (h.type === 'add') {
+  if (h.type === 'move') {
+    shiftBlock(h.id, -h.dx, -h.dy);
+    changed();
+  } else if (h.type === 'add') {
     note.strokes = note.strokes.filter((s) => s.id !== h.id);
     const r = removeStrokes(note.strokes, note.blocks, [h.id]);
     note.blocks = r.blocks;
