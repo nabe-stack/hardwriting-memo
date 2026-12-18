@@ -72,8 +72,8 @@ await page.waitForFunction(() => document.querySelectorAll('#doc .seg').length =
 
 async function translateOffline(lang) {
   const t0 = Date.now();
-  await page.selectOption('#tr-lang', lang);
   if (!(await page.locator('#tr-pane').isVisible())) await page.click('#btn-tr');
+  await page.selectOption('#tr-lang', lang);
   await page.waitForFunction(() => document.querySelectorAll('#tr-out p').length === 2 && [...document.querySelectorAll('#tr-out p')].every((p) => p.textContent.trim()), null, { timeout: 5 * 60 * 1000 });
   const lines = await page.locator('#tr-out p').allTextContents();
   const engine = await page.locator('#tr-engine').textContent();

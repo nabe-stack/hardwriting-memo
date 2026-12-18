@@ -4,8 +4,8 @@
 // 訳した結果は行ごとに cache（メモに保存される）に入れ、同じ行は訳し直さない。
 
 export const LANGS = {
-  en: { label: 'English', name: '英語', models: ['Xenova/opus-mt-ja-en'] },
-  fr: { label: 'Français', name: 'フランス語', models: ['Xenova/opus-mt-ja-en', 'Xenova/opus-mt-en-fr'] },
+  en: { label: 'English', name: '英語', models: ['Xenova/opus-mt-ja-en'], sizeMB: 115 },
+  fr: { label: 'Français', name: 'フランス語', models: ['Xenova/opus-mt-ja-en', 'Xenova/opus-mt-en-fr'], sizeMB: 228 }, // 英語分を含む
 };
 
 // ---------- オンライン ----------

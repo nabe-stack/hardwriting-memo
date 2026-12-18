@@ -510,6 +510,8 @@ function applyTranslateUI() {
 function updatePrep() {
   const show = settings.translate && !offlineReady(settings.trLang);
   $('#tr-prep').hidden = !show;
+  const L = LANGS[settings.trLang];
+  $('#tr-prep-msg').textContent = `${L.name}をオフラインでも翻訳できるよう、翻訳モデル（約 ${L.sizeMB}MB）を端末に保存できます。Wi-Fi での実行がおすすめです。`;
   $('#btn-tr-prep').disabled = preparing;
 }
 
