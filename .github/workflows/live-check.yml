@@ -1,0 +1,19 @@
+# 公開サイトの動作確認（手動実行、またはこのファイルを変更したブランチへの push）
+name: Live check
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths: [tests/live-check.mjs, .github/workflows/live-check.yml]
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm i --no-save playwright-core@1
+          npx playwright-core install --with-deps chromium
+          node tests/live-check.mjs
