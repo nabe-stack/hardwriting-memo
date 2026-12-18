@@ -1,24 +1,24 @@
-// Canvas へのストローク描画。座標はすべて「ページ座標」（幅 PAGE_W 固定）で扱い、表示時に拡大縮小する。
+// Canvas へのストローク描画。座標は「論理座標」（幅 PAGE_W 固定）で扱い、表示時に拡大縮小する。
 export const PAGE_W = 1200;
-export const LINE_GAP = 80;
 
 export class InkCanvas {
-  constructor(canvas) {
+  constructor(canvas, { lineGap = 160 } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.scale = 1;
-    this.pageH = 1700;
+    this.pageH = 600;
+    this.lineGap = lineGap;
   }
 
-  resize(displayW, pageH) {
+  // 表示サイズ（CSS px）に合わせる。論理座標の高さは表示の縦横比から決まる。
+  resize(displayW, displayH) {
     const dpr = window.devicePixelRatio || 1;
     this.scale = displayW / PAGE_W;
-    this.pageH = pageH;
-    const cssH = pageH * this.scale;
+    this.pageH = displayH / this.scale;
     this.canvas.style.width = `${displayW}px`;
-    this.canvas.style.height = `${cssH}px`;
+    this.canvas.style.height = `${displayH}px`;
     this.canvas.width = Math.round(displayW * dpr);
-    this.canvas.height = Math.round(cssH * dpr);
+    this.canvas.height = Math.round(displayH * dpr);
     this.ctx.setTransform(this.scale * dpr, 0, 0, this.scale * dpr, 0, 0);
   }
 
@@ -27,51 +27,62 @@ export class InkCanvas {
     return [(e.clientX - r.left) / this.scale, (e.clientY - r.top) / this.scale];
   }
 
-  // alphaOf(stroke) が 0 のストロークは描かない
-  render(strokes, alphaOf) {
+  render(strokes) {
     const { ctx } = this;
     ctx.clearRect(0, 0, PAGE_W, this.pageH);
     ctx.save();
     ctx.strokeStyle = '#e3e7ee';
-    ctx.lineWidth = 1.5;
-    for (let y = LINE_GAP; y < this.pageH; y += LINE_GAP) {
+    ctx.lineWidth = 2;
+    for (let y = this.lineGap; y < this.pageH; y += this.lineGap) {
       ctx.beginPath();
-      ctx.moveTo(40, y);
-      ctx.lineTo(PAGE_W - 40, y);
+      ctx.moveTo(30, y);
+      ctx.lineTo(PAGE_W - 30, y);
       ctx.stroke();
     }
     ctx.restore();
-    for (const s of strokes) {
-      const a = alphaOf(s);
-      if (a > 0) this.drawStroke(s, a);
-    }
+    for (const s of strokes) drawStroke(ctx, s);
   }
 
-  drawStroke(s, alpha = 1, from = 0) {
-    const { ctx } = this;
-    const pts = s.points;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = s.color;
-    ctx.fillStyle = s.color;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (pts.length === 1) {
-      ctx.beginPath();
-      ctx.arc(pts[0][0], pts[0][1], s.width / 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (let i = Math.max(1, from); i < pts.length; i++) {
-      const [x0, y0, , p0] = pts[i - 1];
-      const [x1, y1, , p1] = pts[i];
-      ctx.lineWidth = s.width * (0.5 + ((p0 + p1) / 2));
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-    }
-    ctx.restore();
+  drawStroke(s, from = 0) { drawStroke(this.ctx, s, from); }
+}
+
+export function drawStroke(ctx, s, from = 0) {
+  const pts = s.points;
+  ctx.save();
+  ctx.strokeStyle = s.color;
+  ctx.fillStyle = s.color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (pts.length === 1) {
+    ctx.beginPath();
+    ctx.arc(pts[0][0], pts[0][1], s.width / 2, 0, Math.PI * 2);
+    ctx.fill();
   }
+  for (let i = Math.max(1, from); i < pts.length; i++) {
+    const [x0, y0, , p0] = pts[i - 1];
+    const [x1, y1, , p1] = pts[i];
+    ctx.lineWidth = s.width * (0.5 + ((p0 + p1) / 2));
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// 元の手書きを小さな canvas に描く（修正画面で表示する）
+export function drawThumb(canvas, strokes, bbox, maxW, maxH) {
+  const pad = 10;
+  const scale = Math.min((maxW - pad * 2) / Math.max(bbox.w, 1), (maxH - pad * 2) / Math.max(bbox.h, 1), 1);
+  const dpr = window.devicePixelRatio || 1;
+  const w = bbox.w * scale + pad * 2, h = bbox.h * scale + pad * 2;
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, (pad - bbox.x * scale) * dpr, (pad - bbox.y * scale) * dpr);
+  for (const s of strokes) drawStroke(ctx, s);
 }
 
 // 点から線分までの距離
