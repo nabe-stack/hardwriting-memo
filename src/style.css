@@ -69,12 +69,60 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100
 
 /* 上: 変換後の文章 */
 #doc-area {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
   background: #fff;
+}
+#panes { flex: 1; min-height: 0; display: flex; }
+.pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
+.pane-head {
+  display: none;
+  position: sticky; top: 0; z-index: 1;
+  align-items: center; gap: 8px;
+  padding: 6px 20px;
+  font-size: 13px; color: #6b7280;
+  background: inherit;
+  border-bottom: 1px solid #eef0f4;
+}
+#jp-pane { background: #fff; }
+
+/* 翻訳（オンのときだけ右に表示。狭い画面ではタブで切り替え） */
+#tr-pane { display: none; background: #fafbfd; border-left: 1px solid #e3e7ee; }
+#tr-tabs { display: none; padding: 6px 12px 0; }
+.tr-on .pane-head { display: flex; }
+.tr-on #tr-pane { display: block; }
+.tr-on.narrow #tr-tabs { display: inline-flex; }
+.tr-on.narrow .pane-head { display: none; }
+.tr-on.narrow #tr-pane { border-left: none; }
+.tr-on.narrow[data-tab="jp"] #tr-pane,
+.tr-on.narrow[data-tab="tr"] #jp-pane { display: none; }
+#tr-engine { flex: 1; }
+#tr-pane .pane-head button { min-height: 30px; padding: 2px 10px; font-size: 13px; }
+#tr-out {
+  padding: 16px 20px 40px;
+  font-size: 22px;
+  line-height: 1.7;
+  -webkit-user-select: text; user-select: text;
+}
+#tr-out p { margin: 0 0 .2em; min-height: 1.7em; }
+#tr-out .empty { color: #9ca3af; font-size: 15px; font-family: system-ui, sans-serif; }
+.tr-error { color: #b42318; font-size: 14px; margin-bottom: 8px; font-family: system-ui, sans-serif; }
+#tr-prep {
+  margin: 10px 16px 0; padding: 10px 12px;
+  background: #eef3ff; border-radius: 8px; font-size: 14px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+#tr-prep[hidden] { display: none; }
+#btn-tr.on { background: #2b5cd6; color: #fff; border-color: #2b5cd6; }
+#tr-lang { padding: 8px; border-radius: 8px; border: 1px solid #c9ced8; }
+#tr-lang[hidden] { display: none; }
 #doc {
   padding: 16px 20px 40px;
   font-size: 24px;
@@ -82,13 +130,13 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100
   word-break: break-all;
 }
 #doc .empty { color: #9ca3af; font-size: 15px; font-family: system-ui, sans-serif; margin: 0; }
-.seg {
+#doc .seg {
   border-radius: 4px;
   padding: 1px 0;
   cursor: pointer;
   -webkit-touch-callout: none;
 }
-.seg:hover { background: rgba(43, 92, 214, .08); }
+#doc .seg:hover { background: rgba(43, 92, 214, .08); }
 .seg.pending { color: #9ca3af; }
 .seg.error { color: #b42318; }
 .seg.br { color: #c3c8d2; font-size: .7em; padding: 0 4px; }

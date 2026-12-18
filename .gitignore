@@ -1,3 +1,4 @@
-vendor/
-tests/screenshot.png
 node_modules/
+tests/*.png
+tests/screenshot.png
+vendor/

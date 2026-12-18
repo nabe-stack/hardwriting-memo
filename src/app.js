@@ -1,6 +1,7 @@
 import { InkCanvas, drawThumb, hitStroke } from './ink.js';
 import { regroup, newId } from './grouping.js';
-import { DOC_VERSION, textSegment, brSegment, docText, moveSegment, readingOrder, migrateNote } from './doc.js';
+import { DOC_VERSION, textSegment, brSegment, docText, docLines, moveSegment, readingOrder, migrateNote } from './doc.js';
+import { LANGS, translateLines, prepareOffline, offlineReady } from './translate.js';
 import { store, requestPersist } from './store.js';
 import { syncNote, cloudReady } from './cloud.js';
 import { FONTS, cssFamily, loadFonts } from './fonts.js';
@@ -12,7 +13,7 @@ const ERASER_R = 14;
 
 // ---------- 設定 ----------
 const settings = Object.assign(
-  { engine: 'auto', finger: true, delay: 1200, font: 'noto-sans-jp', split: 0.4 },
+  { engine: 'auto', finger: true, delay: 1200, font: 'noto-sans-jp', split: 0.4, translate: false, trLang: 'en' },
   JSON.parse(localStorage.getItem('memo-settings') || '{}'),
 );
 const saveSettings = () => localStorage.setItem('memo-settings', JSON.stringify(settings));
@@ -28,6 +29,7 @@ const recTokens = new Map();
 let recognizeImpl = null; // init() で設定
 
 const docArea = $('#doc-area');
+const jpPane = $('#jp-pane'); // 文章のスクロール領域
 const docEl = $('#doc');
 const padArea = $('#pad-area');
 const padWrap = $('#pad-wrap');
@@ -191,7 +193,7 @@ function convertPad() {
   note.pad = [];
   history.push({ type: 'convert', ids: segs.map((s) => s.id), strokes });
   changed();
-  docArea.scrollTop = docArea.scrollHeight;
+  jpPane.scrollTop = jpPane.scrollHeight;
   segs.forEach((s) => recognizeSeg(s.id));
 }
 
@@ -310,10 +312,10 @@ function dropTarget(x, y) {
   if (!best) { caret.hidden = true; return null; }
   const i = segIndex(best.el.dataset.id);
   const after = x > best.r.left + best.r.width / 2;
-  const area = docArea.getBoundingClientRect();
+  const area = jpPane.getBoundingClientRect();
   Object.assign(caret.style, {
-    left: `${(after ? best.r.right : best.r.left) - area.left + docArea.scrollLeft - 1}px`,
-    top: `${best.r.top - area.top + docArea.scrollTop}px`,
+    left: `${(after ? best.r.right : best.r.left) - area.left + jpPane.scrollLeft - 1}px`,
+    top: `${best.r.top - area.top + jpPane.scrollTop}px`,
     height: `${best.r.height}px`,
   });
   caret.hidden = false;
@@ -321,9 +323,9 @@ function dropTarget(x, y) {
 }
 
 function autoScroll(y) {
-  const r = docArea.getBoundingClientRect();
-  if (y > r.bottom - 30) docArea.scrollBy(0, 10);
-  else if (y < r.top + 30) docArea.scrollBy(0, -10);
+  const r = jpPane.getBoundingClientRect();
+  if (y > r.bottom - 30) jpPane.scrollBy(0, 10);
+  else if (y < r.top + 30) jpPane.scrollBy(0, -10);
 }
 
 // ---------- 修正ポップアップ ----------
@@ -378,7 +380,7 @@ $('#fix-del').onclick = () => {
   note.segments = note.segments.filter((_, j) => j !== i);
   changed();
 };
-docArea.addEventListener('scroll', closeFix);
+jpPane.addEventListener('scroll', closeFix);
 
 // ---------- 手書き欄のボタン ----------
 $('#btn-br').onclick = () => {
@@ -387,7 +389,7 @@ $('#btn-br').onclick = () => {
   note.segments.push(s);
   history.push({ type: 'insert', id: s.id });
   changed({ pad: false });
-  docArea.scrollTop = docArea.scrollHeight;
+  jpPane.scrollTop = jpPane.scrollHeight;
 };
 $('#btn-convert').onclick = convertPad;
 $('#btn-clear').onclick = () => {
@@ -433,8 +435,7 @@ $('#tool-seg').addEventListener('click', (e) => {
 });
 const syncToolSeg = () => $('#tool-seg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
 
-$('#btn-copy').onclick = async () => {
-  const text = docText(note.segments);
+async function copyText(text, msg) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -444,14 +445,16 @@ $('#btn-copy').onclick = async () => {
     document.execCommand('copy');
     ta.remove();
   }
-  setStatus('文章をコピーしました');
-};
+  setStatus(msg);
+}
+$('#btn-copy').onclick = () => copyText(docText(note.segments), '文章をコピーしました');
 
 const fontSel = $('#font');
 fontSel.replaceChildren(...FONTS.map((f) => new Option(f.label, f.id)));
 fontSel.onchange = () => {
   note.font = settings.font = fontSel.value;
   saveSettings();
+  trOut.style.fontFamily = cssFamily(note.font);
   changed({ pad: false });
 };
 
@@ -479,10 +482,137 @@ addEventListener('online', () => setStatus('オンラインに戻りました'))
 addEventListener('offline', () => setStatus('オフラインです（端末内の認識を使います）'));
 addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 
+// ---------- 翻訳（右側に表示。ボタンでオン・オフ） ----------
+const trOut = $('#tr-out');
+let trTimer = null;
+let trToken = 0;
+let trEngine = '';
+let trTab = 'jp'; // 画面が狭いときに表示するタブ
+let preparing = false;
+
+function applyTranslateUI() {
+  const on = settings.translate;
+  const L = LANGS[settings.trLang];
+  docArea.classList.toggle('tr-on', on);
+  $('#btn-tr').classList.toggle('on', on);
+  $('#btn-tr').setAttribute('aria-pressed', String(on));
+  $('#tr-lang').hidden = !on;
+  $('#tr-lang').value = settings.trLang;
+  $('#tr-title').textContent = L.label;
+  $('#tab-tr').textContent = L.label;
+  trOut.lang = settings.trLang;
+  trOut.style.fontFamily = cssFamily(note?.font ?? settings.font);
+  updatePrep();
+  syncTabs();
+  if (on) { trEngine = ''; scheduleTranslate(0); }
+}
+
+function updatePrep() {
+  const show = settings.translate && !offlineReady(settings.trLang);
+  $('#tr-prep').hidden = !show;
+  const L = LANGS[settings.trLang];
+  $('#tr-prep-msg').textContent = `${L.name}をオフラインでも翻訳できるよう、翻訳モデル（約 ${L.sizeMB}MB）を端末に保存できます。Wi-Fi での実行がおすすめです。`;
+  $('#btn-tr-prep').disabled = preparing;
+}
+
+function syncTabs() {
+  docArea.classList.toggle('narrow', docArea.clientWidth < 640);
+  docArea.dataset.tab = trTab;
+  $('#tr-tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.pane === trTab));
+}
+new ResizeObserver(syncTabs).observe(docArea);
+$('#tr-tabs').addEventListener('click', (e) => {
+  const v = e.target.closest('button')?.dataset.pane;
+  if (v) { trTab = v; syncTabs(); }
+});
+
+function scheduleTranslate(delay = 800) {
+  if (!settings.translate) return;
+  clearTimeout(trTimer);
+  trTimer = setTimeout(runTranslate, delay);
+}
+
+async function runTranslate() {
+  if (!settings.translate || !note) return;
+  const token = ++trToken;
+  const lang = settings.trLang;
+  const noteId = note.id;
+  const lines = docLines(note.segments);
+  note.tr ??= {};
+  const cache = (note.tr[lang] ??= {});
+  if (lines.some((l) => l.trim() && !(l in cache))) {
+    $('#tr-engine').textContent = '翻訳中…';
+    renderTr(lines.map((l) => (l.trim() ? cache[l] ?? '…' : ''))); // 訳待ちの行は「…」
+  }
+  try {
+    const r = await translateLines(lines, lang, cache);
+    if (token !== trToken || note.id !== noteId) return;
+    // 使わなくなった行の訳は、溜まりすぎたときだけ捨てる（元に戻したときに再利用するため）
+    if (Object.keys(cache).length > 200) for (const k of Object.keys(cache)) if (!lines.includes(k)) delete cache[k];
+    if (r.engine) { trEngine = r.engine; scheduleSave(); }
+    renderTr(r.lines);
+    $('#tr-engine').textContent = trEngine;
+  } catch (e) {
+    if (token !== trToken || note.id !== noteId) return;
+    $('#tr-engine').textContent = '';
+    renderTr(lines.map((l) => cache[l] ?? ''), e.message);
+  }
+}
+
+function renderTr(lines, error) {
+  const els = [];
+  if (error) {
+    const d = document.createElement('div');
+    d.className = 'tr-error';
+    d.textContent = error;
+    els.push(d);
+  }
+  if (lines.some((l) => l)) {
+    for (const l of lines) {
+      const p = document.createElement('p');
+      p.textContent = l;
+      els.push(p);
+    }
+  } else if (!error) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = '日本語の文章を書くと、ここに訳が表示されます。';
+    els.push(p);
+  }
+  trOut.replaceChildren(...els);
+}
+
+$('#btn-tr').onclick = () => { settings.translate = !settings.translate; saveSettings(); applyTranslateUI(); };
+$('#tr-lang').onchange = (e) => { settings.trLang = e.target.value; saveSettings(); applyTranslateUI(); };
+$('#btn-tr-copy').onclick = () => copyText([...trOut.querySelectorAll('p:not(.empty)')].map((p) => p.textContent).join('\n'), '訳をコピーしました');
+$('#btn-tr-prep').onclick = async () => {
+  if (!navigator.onLine) { setStatus('ネットにつないでから準備してください'); return; }
+  const lang = settings.trLang;
+  preparing = true;
+  updatePrep();
+  try {
+    await prepareOffline(lang, ({ loaded, total }) => {
+      $('#tr-prog').textContent = total ? `${Math.round(loaded / 1e6)} / ${Math.round(total / 1e6)} MB` : '';
+    });
+    setStatus(`${LANGS[lang].name}のオフライン翻訳を準備しました`);
+  } catch (e) {
+    setStatus(`準備に失敗しました: ${e.message}`);
+  } finally {
+    preparing = false;
+    $('#tr-prog').textContent = '';
+    updatePrep();
+  }
+};
+addEventListener('online', () => scheduleTranslate(0));
+
 // ---------- 保存 ----------
 let saveTimer = null;
 function changed({ render: doRender = true, pad: doPad = true } = {}) {
   if (doRender) { renderDoc(); if (doPad) renderPad(); }
+  scheduleSave();
+  scheduleTranslate();
+}
+function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 400);
 }
@@ -542,6 +672,9 @@ function setNote(n) {
   $('#cloud').checked = note.cloud;
   render();
   refreshList();
+  trEngine = '';
+  trOut.replaceChildren();
+  applyTranslateUI();
   // 前回認識中だったものは認識し直す
   note.segments.filter((s) => s.type === 'text' && s.status === 'pending').forEach((s) => recognizeSeg(s.id));
 }

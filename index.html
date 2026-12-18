@@ -43,6 +43,11 @@
       <input id="title" placeholder="タイトル（空なら自動）" maxlength="60">
       <select id="font" title="フォント"></select>
       <button id="btn-copy" title="文章をコピー">コピー</button>
+      <button id="btn-tr" aria-pressed="false" title="翻訳の表示を切り替え">翻訳</button>
+      <select id="tr-lang" title="翻訳先">
+        <option value="en">英語</option>
+        <option value="fr">フランス語</option>
+      </select>
       <label class="cloud" title="クラウド連携は未実装です。設定は保存されますが、データは端末内にのみ保存されます。">
         <input type="checkbox" id="cloud"> クラウド保存
       </label>
@@ -51,8 +56,30 @@
 
     <!-- 上: 変換後の文章 -->
     <section id="doc-area">
-      <div id="doc" aria-label="変換後の文章"></div>
-      <div id="drop-caret" hidden></div>
+      <div id="tr-tabs" class="seg">
+        <button data-pane="jp">日本語</button>
+        <button data-pane="tr" id="tab-tr">English</button>
+      </div>
+      <div id="panes">
+        <div id="jp-pane" class="pane">
+          <div class="pane-head">日本語（清書）</div>
+          <div id="doc" aria-label="変換後の文章"></div>
+          <div id="drop-caret" hidden></div>
+        </div>
+        <div id="tr-pane" class="pane">
+          <div class="pane-head">
+            <span id="tr-title">English</span>
+            <span id="tr-engine"></span>
+            <button id="btn-tr-copy">訳をコピー</button>
+          </div>
+          <div id="tr-prep" hidden>
+            <span id="tr-prep-msg">オフラインでも翻訳できるよう、翻訳モデルを端末に保存できます。</span>
+            <button id="btn-tr-prep">オフライン翻訳を準備</button>
+            <span id="tr-prog"></span>
+          </div>
+          <div id="tr-out" lang="en"></div>
+        </div>
+      </div>
     </section>
 
     <div id="divider" title="ドラッグで高さを変更"><span></span></div>

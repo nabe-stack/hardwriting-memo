@@ -36,7 +36,7 @@ await page.waitForFunction(() => document.querySelectorAll('#doc .seg').length =
 const cdp = await ctx.newCDPSession(page);
 const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
 const order = () => page.evaluate(() => [...document.querySelectorAll('#doc .seg')].slice(0, 3).map((e) => e.textContent.trim()).join(','));
-const scrollTop = () => page.evaluate(() => document.querySelector('#doc-area').scrollTop);
+const scrollTop = () => page.evaluate(() => document.querySelector('#jp-pane').scrollTop);
 
 // 1) 素早くなぞる → スクロール（並べ替えない）
 let b = await page.locator('#doc .seg').nth(30).boundingBox();
@@ -50,7 +50,7 @@ assert.ok((await scrollTop()) > 0, 'スクロールする');
 console.log('✔ 指で素早く動かすとスクロールになり、並べ替えない');
 
 // 2) 長押し → ドラッグで並べ替え（スクロールしない）
-await page.evaluate(() => { document.querySelector('#doc-area').scrollTop = 0; });
+await page.evaluate(() => { document.querySelector('#jp-pane').scrollTop = 0; });
 b = await page.locator('#doc .seg').first().boundingBox();
 const t2 = await page.locator('#doc .seg').nth(2).boundingBox();
 await touch('touchStart', b.x + 5, b.y + b.height / 2);

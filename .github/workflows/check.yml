@@ -1,0 +1,37 @@
+# main 以外のブランチに push したときのテスト。
+name: Check
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 単体テスト
+        run: node --test tests/doc.test.mjs tests/grouping.test.mjs
+      - name: Playwright の準備
+        run: |
+          npm i --no-save playwright-core@1
+          npx playwright-core install --with-deps chromium
+      - name: オフライン用ファイルを取得
+        run: ./scripts/fetch-vendor.sh
+      - name: ブラウザテスト（認識・翻訳 API はモック）
+        run: |
+          python3 -m http.server 8123 >/dev/null 2>&1 &
+          sleep 1
+          node tests/e2e.mjs
+          node tests/e2e-touch.mjs
+          node tests/e2e-translate.mjs
+      - name: オフライン翻訳（本物のモデル）
+        run: |
+          python3 -m http.server 8124 >/dev/null 2>&1 &
+          sleep 1
+          APP_URL=http://localhost:8124/index.html node tests/e2e-offline-translate.mjs

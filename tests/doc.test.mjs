@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { docText, moveSegment, migrateNote, brSegment, DOC_VERSION } from '../src/doc.js';
+import { docText, docLines, moveSegment, migrateNote, brSegment, DOC_VERSION } from '../src/doc.js';
 
 const seg = (id, text) => ({ id, type: 'text', text });
 
@@ -39,4 +39,16 @@ test('migrateNote: 旧形式を読み順のセグメントに変換し、行替�
   assert.equal(n.cloud, true);
   assert.equal(n.blocks, undefined);
   assert.equal(migrateNote(n), n, '新形式はそのまま');
+});
+
+test('docLines は認識済みの文字だけを行ごとに返す', () => {
+  const segs = [
+    { id: 'a', type: 'text', text: '今日は', status: 'done' },
+    { id: 'b', type: 'text', text: '', status: 'pending' },
+    { id: 'c', type: 'text', text: '晴れ', status: 'done' },
+    brSegment(),
+    { id: 'd', type: 'text', text: '古い', status: 'error' },
+    { id: 'e', type: 'text', text: 'です', status: 'done' },
+  ];
+  assert.deepEqual(docLines(segs), ['今日は晴れ', 'です']);
 });

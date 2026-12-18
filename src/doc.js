@@ -19,6 +19,14 @@ export function docText(segments) {
   return segments.map((s) => (s.type === 'br' ? '\n' : s.text || '')).join('');
 }
 
+// 翻訳用の行。認識が終わった文字だけを使い、改行で区切る。
+export function docLines(segments) {
+  return segments
+    .map((s) => (s.type === 'br' ? '\n' : s.status === 'done' ? s.text || '' : ''))
+    .join('')
+    .split('\n');
+}
+
 // from 番目のセグメントを、移動前の並びで to 番目の位置（0〜length）に差し込む
 export function moveSegment(segments, from, to) {
   if (from === to || from + 1 === to) return segments;
