@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { KanaDict, convertOffline } from '../src/kanji-core.js';
 
-const d = (f) => new URL(`../vendor/kanji/${f}`, import.meta.url);
+const d = (f) => (process.env.KANJI_DIR ? `${process.env.KANJI_DIR}/${f}` : new URL(`../vendor/kanji/${f}`, import.meta.url));
 let t0 = Date.now();
 const dict = new KanaDict(fs.readFileSync(d('dict.txt'), 'utf8'), new Uint8Array(fs.readFileSync(d('conn.bin'))), JSON.parse(fs.readFileSync(d('meta.json'), 'utf8')));
 console.log(`辞書の読み込み: ${Date.now() - t0} ms, ${dict.starts.length} 語`);

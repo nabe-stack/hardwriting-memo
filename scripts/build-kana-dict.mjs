@@ -11,7 +11,8 @@ import path from 'node:path';
 
 const [dir, outDir] = process.argv.slice(2);
 const MAX_LEN = 10;      // 読みの最大文字数
-const MAX_ENTRIES = 8;   // 読みごとの最大件数
+const MAX_ENTRIES = Number(process.env.MAX_ENTRIES ?? 8); // 読みごとの最大件数
+const MAX_COST = Number(process.env.MAX_COST ?? Infinity); // これよりコストの高い（まれな）語は除く
 const CONN_STEP = 50;    // つながりのコストの量子化幅（255×50 = 12750 以上は「つながらない」扱い）
 const isReading = (s) => /^[\u3041-\u3096ー]+$/.test(s);
 
@@ -36,6 +37,7 @@ for (const f of fs.readdirSync(dir).filter((n) => /^dictionary\d+\.txt$/.test(n)
     if (nounId == null && surface === '天気' && /^名詞,一般/.test(pos.get(Number(lid)) || '')) nounId = Number(lid);
     const key = `${surface}\t${lid}\t${rid}`;
     const cost = Number(costStr);
+    if (cost > MAX_COST) continue;
     let m = map.get(reading);
     if (!m) map.set(reading, (m = new Map()));
     if (!m.has(key) || m.get(key) > cost) m.set(key, cost);

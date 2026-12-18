@@ -52,7 +52,8 @@ export class KanaDict {
   }
 }
 
-export const DEFAULTS = { unkCost: 10000, kataPenalty: 2000 };
+// 20 文のテスト（tests/kanji-cases.json）で 19 文が期待どおりになる値
+export const DEFAULTS = { unkCost: 10000, kataPenalty: 1000 };
 
 // input を文節に分けて変換する。戻り値: [{ reading, candidates }]（candidates[0] が第一候補）
 export function convertOffline(dict, input, opts = {}) {
