@@ -1,0 +1,118 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex;
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color: #1f2430;
+  background: #eef0f4;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+button, select, input { font: inherit; }
+button {
+  padding: 8px 12px;
+  border: 1px solid #c9ced8;
+  border-radius: 8px;
+  background: #fff;
+  min-height: 40px;
+}
+button:active { background: #e5e9f2; }
+.danger { color: #b42318; }
+.muted { color: #6b7280; font-size: 12px; }
+
+/* サイドバー */
+#sidebar {
+  width: 260px;
+  flex: none;
+  background: #2b2f36;
+  color: #e9ecf2;
+  display: flex;
+  flex-direction: column;
+}
+.side-head { display: flex; justify-content: space-between; align-items: center; padding: 12px; }
+#note-list { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
+#note-list li {
+  position: relative;
+  padding: 10px 40px 10px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+#note-list li.active { background: #414753; }
+#note-list .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#note-list .d { font-size: 12px; color: #a6adbb; }
+#note-list .del {
+  position: absolute; right: 4px; top: 8px;
+  background: transparent; border: none; color: #a6adbb; min-height: 32px;
+}
+.settings { padding: 12px; border-top: 1px solid #414753; font-size: 14px; }
+.settings label { display: block; margin: 8px 0; }
+.settings select { width: 100%; margin-top: 4px; }
+.settings .muted { color: #a6adbb; }
+
+/* メイン */
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 8px 12px; background: #fff; border-bottom: 1px solid #d8dce4;
+}
+#title { flex: 1 1 160px; min-width: 120px; padding: 8px; border: 1px solid #c9ced8; border-radius: 8px; }
+#font { padding: 8px; border-radius: 8px; border: 1px solid #c9ced8; max-width: 220px; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 8px 0 0 8px; }
+.seg button:last-child { border-radius: 0 8px 8px 0; }
+.seg button.on { background: #2b5cd6; color: #fff; border-color: #2b5cd6; }
+.cloud { font-size: 14px; display: inline-flex; align-items: center; gap: 4px; }
+#status { font-size: 13px; color: #4b5563; }
+#btn-side { display: none; }
+
+#stage { flex: 1; overflow: auto; padding: 12px; -webkit-overflow-scrolling: touch; }
+#page {
+  position: relative;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+}
+#ink { position: absolute; inset: 0; touch-action: none; display: block; }
+#ink[data-tool="eraser"] { cursor: cell; }
+#ink[data-tool="pen"] { cursor: crosshair; }
+
+/* 変換後テキスト */
+#overlay { position: absolute; inset: 0; pointer-events: none; }
+.blk {
+  position: absolute;
+  white-space: nowrap;
+  line-height: 1.3;
+  color: #111827;
+  border-radius: 4px;
+}
+.blk.pending { color: #9ca3af; }
+.blk.error { color: #b42318; font-size: 16px !important; }
+#overlay.fixing .blk {
+  pointer-events: auto;
+  outline: 2px dashed #2b5cd6;
+  background: rgba(43, 92, 214, .06);
+  cursor: pointer;
+}
+
+/* 修正ポップアップ */
+#fix-pop {
+  position: fixed; z-index: 10; width: min(420px, 92vw);
+  background: #fff; border-radius: 12px; padding: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .25);
+}
+#fix-pop .cands { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+#fix-pop .cands button { font-size: 18px; }
+#fix-input { width: 100%; padding: 10px; font-size: 18px; border: 1px solid #c9ced8; border-radius: 8px; -webkit-user-select: text; user-select: text; }
+#fix-pop .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* 縦向きタブレットなど狭い画面ではサイドバーを重ねて表示 */
+@media (max-width: 900px) {
+  #btn-side { display: inline-block; }
+  #sidebar {
+    position: fixed; z-index: 5; inset: 0 auto 0 0;
+    transform: translateX(-100%); transition: transform .2s;
+  }
+  body.side-open #sidebar { transform: none; box-shadow: 4px 0 20px rgba(0, 0, 0, .3); }
+}
