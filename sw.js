@@ -1,6 +1,6 @@
 // オフライン対応用の Service Worker。
 // アプリ本体はネット優先（更新をすぐ反映）、vendor とフォントはキャッシュ優先。
-const VERSION = 'v5';
+const VERSION = 'v6';
 const APP_CACHE = `app-${VERSION}`;
 const ASSET_CACHE = 'assets-v1';
 
@@ -8,7 +8,7 @@ const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'src/style.css', 'src/app.js', 'src/ink.js', 'src/grouping.js', 'src/store.js',
   'src/cloud.js', 'src/fonts.js', 'src/recognizers.js', 'src/doc.js',
-  'src/translate.js', 'src/translate-worker.js', 'src/kanji.js', 'src/kanji-core.js', 'src/speech.js',
+  'src/translate.js', 'src/translate-worker.js', 'src/kanji.js', 'src/kanji-core.js', 'src/speech.js', 'src/voice-input.js',
 ];
 
 self.addEventListener('install', (event) => {

@@ -202,3 +202,17 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100
   }
   body.side-open #sidebar { transform: none; box-shadow: 4px 0 20px rgba(0, 0, 0, .3); }
 }
+
+/* ページ */
+#page-nav { display: inline-flex; align-items: center; gap: 4px; }
+#page-nav button { min-height: 36px; padding: 4px 10px; }
+#pg-label { min-width: 52px; text-align: center; font-size: 14px; color: #4b5563; }
+#page-nav button:disabled { opacity: .4; }
+
+/* 音声入力・手入力 */
+#btn-voice.on { background: #c62828; color: #fff; border-color: #c62828; }
+#voice-interim { align-self: center; color: #6b7280; font-size: 15px; }
+#type-bar { display: flex; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #eef0f4; }
+#type-bar[hidden] { display: none; }
+#type-input { flex: 1; min-width: 0; padding: 8px 10px; font-size: 18px; border: 1px solid #c9ced8; border-radius: 8px; -webkit-user-select: text; user-select: text; }
+#btn-type.on { background: #2b5cd6; color: #fff; border-color: #2b5cd6; }

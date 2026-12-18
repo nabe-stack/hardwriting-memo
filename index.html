@@ -53,8 +53,16 @@
     <header id="toolbar">
       <button id="btn-side" title="メモ一覧">☰</button>
       <input id="title" placeholder="タイトル（空なら自動）" maxlength="60">
+      <div id="page-nav">
+        <button id="pg-prev" title="前のページ">◀</button>
+        <span id="pg-label">1 / 1</span>
+        <button id="pg-next" title="次のページ">▶</button>
+        <button id="pg-add" title="このページの後ろにページを追加">＋ページ</button>
+        <button id="pg-del" title="このページを削除">ページ削除</button>
+      </div>
       <select id="font" title="フォント"></select>
       <button id="btn-copy" title="文章をコピー">コピー</button>
+      <button id="btn-clear-all" title="このページの文章と手書きをすべて消す">全消去</button>
       <button id="btn-tr" aria-pressed="false" title="翻訳の表示を切り替え">翻訳</button>
       <select id="tr-lang" title="翻訳先">
         <option value="en">英語</option>
@@ -109,6 +117,14 @@
         <button id="btn-convert" title="待たずに文字に変換">今すぐ変換</button>
         <button id="btn-kanji" title="ひらがなを漢字に変換">漢字に変換</button>
         <button id="btn-clear" title="手書き欄の未変換の線を消す">クリア</button>
+        <button id="btn-voice" title="話した内容を文章に追加">🎤 音声入力</button>
+        <button id="btn-type" title="キーボードで入力して文章に追加">⌨ 手入力</button>
+        <span id="voice-interim"></span>
+      </div>
+      <div id="type-bar" hidden>
+        <input id="type-input" autocomplete="off" placeholder="入力して Enter（キーボードの 🎤 も使えます）">
+        <button id="type-add">追加</button>
+        <button id="type-close">閉じる</button>
       </div>
       <div id="pad-wrap">
         <canvas id="pad"></canvas>
