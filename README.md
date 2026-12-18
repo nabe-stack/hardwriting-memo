@@ -44,6 +44,12 @@
 
 ネットにつながっているときはオンライン、つながっていないときは端末内モデルを使います。
 
+### 読み上げ
+
+訳の欄の「🔊 読み上げ」で訳全体を、各行の 🔊 でその行だけを読み上げます。読んでいる行には色が付き、「■ 停止」で止められます。速さは設定で「ゆっくり」「ふつう」から選べます。
+
+ブラウザ標準の音声合成（Web Speech API）を使うので無料です。端末に入っている音声を使うため、オフラインでも読み上げられます。端末にその言語の音声がないと案内が出ます（iPad では「設定 > アクセシビリティ > 読み上げコンテンツ > 声」で追加できます）。
+
 ## 認識エンジン（すべて無料）
 
 | エンジン | 通信 | 精度 | 備考 |
@@ -78,6 +84,8 @@ python3 -m http.server 8123 & node tests/e2e.mjs   # ブラウザ操作（playwr
 node tests/e2e-touch.mjs              # 指の操作（長押しドラッグなど）
 node tests/e2e-translate.mjs          # 翻訳の表示（翻訳 API はモック）
 node tests/e2e-kanji.mjs              # 漢字変換（変換 API はモック。OFFLINE_KANJI=1 で本物の辞書）
+node tests/e2e-speech.mjs             # 訳の読み上げ（音声合成はモック）
+node tests/live-check.mjs             # 公開サイトで本物の API を使って確認（Chromium と WebKit）
 node tests/e2e-offline-translate.mjs  # 本物のモデルでオフライン翻訳（vendor とネット接続が必要）
 ```
 
@@ -95,5 +103,6 @@ main 以外のブランチに push すると、GitHub Actions（`.github/workflo
 - `src/fonts.js`: フォントのプリセット
 - `src/translate.js`, `src/translate-worker.js`: 翻訳（オンライン、端末内モデル）
 - `src/kanji.js`, `src/kanji-core.js`: かな漢字変換（オンライン、端末内の辞書）
+- `src/speech.js`: 訳の読み上げ
 - `scripts/build-kana-dict.mjs`: Mozc の辞書から端末内変換用の辞書を作る
 - `sw.js`: オフライン用のキャッシュ

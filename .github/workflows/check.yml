@@ -33,6 +33,7 @@ jobs:
           node tests/e2e-touch.mjs
           node tests/e2e-translate.mjs
           node tests/e2e-kanji.mjs
+          node tests/e2e-speech.mjs
       - name: オフライン漢字変換（本物の辞書、ブラウザ）
         run: |
           python3 -m http.server 8125 >/dev/null 2>&1 &

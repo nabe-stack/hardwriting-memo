@@ -33,6 +33,12 @@
           <option value="3000">3 秒</option>
         </select>
       </label>
+      <label>読み上げの速さ
+        <select id="speech-rate">
+          <option value="0.7">ゆっくり</option>
+          <option value="1">ふつう</option>
+        </select>
+      </label>
       <label>かな漢字変換
         <select id="kanji">
           <option value="auto">自動（書くのを 3 秒止めたときと改行時）</option>
@@ -76,6 +82,7 @@
           <div class="pane-head">
             <span id="tr-title">English</span>
             <span id="tr-engine"></span>
+            <button id="btn-speak" title="訳を読み上げる">🔊 読み上げ</button>
             <button id="btn-tr-copy">訳をコピー</button>
           </div>
           <div id="tr-prep" hidden>

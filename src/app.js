@@ -2,6 +2,7 @@ import { InkCanvas, drawThumb, hitStroke } from './ink.js';
 import { regroup, newId } from './grouping.js';
 import { DOC_VERSION, textSegment, brSegment, docText, docLines, moveSegment, readingOrder, migrateNote, inkGroups, kanaRuns, applyConversion } from './doc.js';
 import { convertKana } from './kanji.js';
+import { speechSupported, speak, stop as stopSpeech, missingVoice } from './speech.js';
 import { LANGS, translateLines, prepareOffline, offlineReady } from './translate.js';
 import { store, requestPersist } from './store.js';
 import { syncNote, cloudReady } from './cloud.js';
@@ -14,7 +15,7 @@ const ERASER_R = 14;
 
 // ---------- 設定 ----------
 const settings = Object.assign(
-  { engine: 'auto', finger: true, delay: 1200, font: 'noto-sans-jp', split: 0.4, translate: false, trLang: 'en', kanji: 'auto', kanjiDelay: 3000 },
+  { engine: 'auto', finger: true, delay: 1200, font: 'noto-sans-jp', split: 0.4, translate: false, trLang: 'en', kanji: 'auto', kanjiDelay: 3000, speechRate: 1 },
   JSON.parse(localStorage.getItem('memo-settings') || '{}'),
 );
 const saveSettings = () => localStorage.setItem('memo-settings', JSON.stringify(settings));
@@ -547,6 +548,7 @@ let trTab = 'jp'; // 画面が狭いときに表示するタブ
 let preparing = false;
 
 function applyTranslateUI() {
+  stopAllSpeech();
   const on = settings.translate;
   const L = LANGS[settings.trLang];
   docArea.classList.toggle('tr-on', on);
@@ -615,7 +617,14 @@ async function runTranslate() {
   }
 }
 
+let trLines = [];        // 表示中の訳（行ごと）
+let speakingLine = -1;   // 読み上げ中の行
+let speaking = false;
+
+const speakable = (l) => !!l && l !== '…';
+
 function renderTr(lines, error) {
+  trLines = lines;
   const els = [];
   if (error) {
     const d = document.createElement('div');
@@ -624,11 +633,23 @@ function renderTr(lines, error) {
     els.push(d);
   }
   if (lines.some((l) => l)) {
-    for (const l of lines) {
+    lines.forEach((l, i) => {
+      const row = document.createElement('div');
+      row.className = 'tr-line';
+      row.dataset.i = i;
+      if (speechSupported() && speakable(l)) {
+        const b = document.createElement('button');
+        b.className = 'say';
+        b.title = 'この行を読み上げる';
+        b.textContent = '🔊';
+        b.onclick = () => startSpeech([{ text: l, index: i }]);
+        row.appendChild(b);
+      }
       const p = document.createElement('p');
       p.textContent = l;
-      els.push(p);
-    }
+      row.appendChild(p);
+      els.push(row);
+    });
   } else if (!error) {
     const p = document.createElement('p');
     p.className = 'empty';
@@ -636,11 +657,50 @@ function renderTr(lines, error) {
     els.push(p);
   }
   trOut.replaceChildren(...els);
+  markSpeaking();
 }
+
+// ---------- 訳の読み上げ ----------
+function markSpeaking() {
+  trOut.querySelectorAll('.tr-line').forEach((r) => r.classList.toggle('speaking', speaking && Number(r.dataset.i) === speakingLine));
+  const b = $('#btn-speak');
+  b.textContent = speaking ? '■ 停止' : '🔊 読み上げ';
+  b.classList.toggle('on', speaking);
+}
+
+function startSpeech(items) {
+  const lang = settings.trLang;
+  const list = items.filter((it) => speakable(it.text));
+  if (!list.length) { setStatus('読み上げる訳がありません'); return; }
+  if (missingVoice(lang)) setStatus(`この端末に${LANGS[lang].name}の音声が見つかりません。端末の設定で音声を追加してください`);
+  speaking = true;
+  speakingLine = list[0].index;
+  markSpeaking();
+  speak(list, lang, {
+    rate: settings.speechRate,
+    onLine: (i) => { speakingLine = i; markSpeaking(); },
+    onDone: () => { speaking = false; speakingLine = -1; markSpeaking(); },
+  });
+}
+
+function stopAllSpeech() {
+  stopSpeech();
+  speaking = false;
+  speakingLine = -1;
+  markSpeaking();
+}
+
+$('#btn-speak').hidden = !speechSupported();
+$('#btn-speak').onclick = () => {
+  if (speaking) stopAllSpeech();
+  else startSpeech(trLines.map((text, index) => ({ text, index })));
+};
+$('#speech-rate').value = String(settings.speechRate);
+$('#speech-rate').onchange = (e) => { settings.speechRate = Number(e.target.value); saveSettings(); };
 
 $('#btn-tr').onclick = () => { settings.translate = !settings.translate; saveSettings(); applyTranslateUI(); };
 $('#tr-lang').onchange = (e) => { settings.trLang = e.target.value; saveSettings(); applyTranslateUI(); };
-$('#btn-tr-copy').onclick = () => copyText([...trOut.querySelectorAll('p:not(.empty)')].map((p) => p.textContent).join('\n'), '訳をコピーしました');
+$('#btn-tr-copy').onclick = () => copyText(trLines.join('\n'), '訳をコピーしました');
 $('#btn-tr-prep').onclick = async () => {
   if (!navigator.onLine) { setStatus('ネットにつないでから準備してください'); return; }
   const lang = settings.trLang;
