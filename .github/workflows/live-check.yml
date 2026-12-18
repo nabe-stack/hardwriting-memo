@@ -15,5 +15,5 @@ jobs:
           node-version: 22
       - run: |
           npm i --no-save playwright-core@1
-          npx playwright-core install --with-deps chromium
+          npx playwright-core install --with-deps chromium webkit
           node tests/live-check.mjs

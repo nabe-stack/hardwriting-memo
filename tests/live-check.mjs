@@ -1,12 +1,23 @@
 // 公開サイトでの動作確認（本物の API を使う）。使い方: APP_URL=<公開 URL> node tests/live-check.mjs
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { chromium, devices } = require(process.env.PW || 'playwright-core');
+const { chromium, webkit, devices } = require(process.env.PW || 'playwright-core');
 const URL_ = process.env.APP_URL || 'https://nabe-stack.github.io/hardwriting-memo/';
 
-for (const [name, opts] of [['Desktop Chrome', { viewport: { width: 1180, height: 820 } }], ['iPad (Chromium)', { ...devices['iPad (gen 7) landscape'] }]]) {
+// オフライン用ファイルがすべて取得できるか
+const base = new URL('vendor/', URL_);
+const manifest = await (await fetch(new URL('manifest.json', base))).json();
+const bad = [];
+for (const f of manifest.files) {
+  const r = await fetch(new URL(f, base), { method: 'HEAD' });
+  if (!r.ok) bad.push(`${r.status} ${f}`);
+}
+console.log(`vendor: ${manifest.files.length} files, failed ${bad.length}`);
+bad.slice(0, 20).forEach((b) => console.log('  ', b));
+
+for (const [name, engine, opts] of [['iPad (WebKit)', webkit, { ...devices['iPad (gen 7) landscape'] }], ['Desktop Chrome', chromium, { viewport: { width: 1180, height: 820 } }]]) {
   console.log(`===== ${name}`);
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   const ctx = await browser.newContext(opts);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('  [pageerror]', e.message));
