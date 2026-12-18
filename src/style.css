@@ -93,7 +93,8 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   pointer-events: auto;
   outline: 2px dashed #2b5cd6;
   background: rgba(43, 92, 214, .06);
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none; /* 指でドラッグしてもスクロールしない */
 }
 
 /* 修正ポップアップ */
