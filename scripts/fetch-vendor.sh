@@ -36,6 +36,11 @@ for lang in jpn eng; do
   cp "$f" "$VENDOR/tesseract/lang/"
 done
 
+echo "== Transformers.js（オフライン翻訳）"
+mkdir -p "$VENDOR/transformers"
+d="$(fetch_pkg @huggingface/transformers@3.8.1)"
+cp "$d/dist/transformers.min.js" "$d"/dist/ort-wasm-simd-threaded.jsep.mjs "$d"/dist/ort-wasm-simd-threaded.jsep.wasm "$VENDOR/transformers/"
+
 echo "== フォント"
 for font in "${FONTS[@]}"; do
   d="$(fetch_pkg "@fontsource/$font")"
@@ -57,7 +62,7 @@ const files = [];
   }
 })(vendor);
 fs.writeFileSync(path.join(vendor, 'manifest.json'),
-  JSON.stringify({ tesseract: true, fonts, files }, null, 1));
+  JSON.stringify({ tesseract: true, transformers: true, fonts, files }, null, 1));
 console.log(`${files.length} files`);
 EOF
 
