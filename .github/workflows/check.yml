@@ -1,0 +1,28 @@
+# main 以外のブランチに push したとき、オフライン用ファイルの取得を確認する。
+name: Check
+
+on:
+  push:
+    branches-ignore: [main]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe packages and models
+        run: |
+          set -x
+          cd "$(mktemp -d)"
+          npm view @huggingface/transformers version dependencies --json
+          npm pack @huggingface/transformers@3 --silent && tar -tzf huggingface-transformers-*.tgz | grep -E "dist/" | head -40
+          ORT=$(npm view @huggingface/transformers@3 dependencies.onnxruntime-web)
+          echo "ORT=$ORT"
+          npm pack "onnxruntime-web@$ORT" --silent && tar -tzvf onnxruntime-web-*.tgz | grep -E "dist/ort-wasm" | head -30
+          for m in Xenova/opus-mt-ja-en Xenova/opus-mt-ja-fr Xenova/opus-mt-en-fr Helsinki-NLP/opus-mt-ja-fr; do
+            echo "== $m"
+            curl -s "https://huggingface.co/api/models/$m/tree/main/onnx" | head -c 1500; echo
+            curl -s -o /dev/null -w "config %{http_code}\n" "https://huggingface.co/$m/resolve/main/config.json"
+          done
+          curl -s -o /dev/null -w "gtx %{http_code}\n" "https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=en&dt=t&q=%E3%81%93%E3%82%93%E3%81%AB%E3%81%A1%E3%81%AF"
+          curl -s "https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=fr&dt=t&q=%E4%BB%8A%E6%97%A5%E3%81%AF%E6%99%B4%E3%82%8C" | head -c 300; echo
+          curl -s "https://api.mymemory.translated.net/get?q=%E4%BB%8A%E6%97%A5%E3%81%AF%E6%99%B4%E3%82%8C&langpair=ja|fr" | head -c 400; echo
