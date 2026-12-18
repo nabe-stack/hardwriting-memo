@@ -8,7 +8,9 @@ const { chromium } = require(process.env.PW || 'playwright-core');
 const URL_ = process.env.APP_URL || 'http://localhost:8123/index.html';
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
-const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+// オフライン用ファイルが無い状態で確かめる（Service Worker を止め、manifest を 404 にする）
+const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, serviceWorkers: 'block' });
+await context.route('**/vendor/manifest.json', (r) => r.fulfill({ status: 404, body: '' }));
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(URL_).origin });
 const page = await context.newPage();
 const errors = [];
