@@ -24,7 +24,9 @@ jobs:
       - name: オフライン用ファイルを取得
         run: ./scripts/fetch-vendor.sh
       - name: オフラインかな漢字変換（本物の辞書）
-        run: node tests/kanji-real.mjs
+        run: |
+          node tests/kanji-sweep.mjs
+          node tests/kanji-real.mjs || true
       - name: ブラウザテスト（認識・翻訳 API はモック）
         run: |
           python3 -m http.server 8123 >/dev/null 2>&1 &

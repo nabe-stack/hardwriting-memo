@@ -4,7 +4,7 @@
 // 出力形式（読みの昇順。JS の文字列比較順）:
 //   読み \t 表記1 \t コスト1 \t 表記2 \t コスト2 ...
 // - 読みはひらがなと「ー」だけ、最大 10 文字
-// - カタカナだけの表記は除く（カタカナ候補は変換時に自動で作る）
+// - カタカナだけの表記はコストを KATA_PENALTY 上げる（「イイ」などが優先されないように）
 // - 読みごとにコストの低い順で最大 8 件
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import path from 'node:path';
 const [dir, out] = process.argv.slice(2);
 const MAX_LEN = 10;
 const MAX_CANDS = 8;
+const KATA_PENALTY = Number(process.env.KATA_PENALTY ?? 3000);
 const isReading = (s) => /^[\u3041-\u3096ー]+$/.test(s);
 const isKatakanaOnly = (s) => /^[\u30a1-\u30fa\u30fc\uff66-\uff9f]+$/.test(s);
 
@@ -22,8 +23,8 @@ for (const f of fs.readdirSync(dir).filter((n) => /^dictionary\d+\.txt$/.test(n)
     if (!line) continue;
     lines++;
     const [reading, , , costStr, surface] = line.split('\t');
-    if (!surface || reading.length > MAX_LEN || !isReading(reading) || isKatakanaOnly(surface)) continue;
-    const cost = Number(costStr);
+    if (!surface || reading.length > MAX_LEN || !isReading(reading)) continue;
+    const cost = Number(costStr) + (isKatakanaOnly(surface) ? KATA_PENALTY : 0);
     let m = map.get(reading);
     if (!m) map.set(reading, (m = new Map()));
     if (!m.has(surface) || m.get(surface) > cost) m.set(surface, cost);

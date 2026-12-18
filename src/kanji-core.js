@@ -44,11 +44,12 @@ const FUNCTION_WORDS = new Set([
   'です', 'ます', 'でした', 'ました', 'ません', 'でしょう', 'ましょう', 'だった', 'たい', 'ない', 'なかった', 'ので', 'のに', 'けど', 'けれど',
 ]);
 
-const SEG_PENALTY = 2000; // 語の数を少なくする（長い語を優先する）
-const UNK_COST = 6000;    // 辞書にないひらがな 1 文字
+// 語のコスト = 辞書のコスト × costScale + segPenalty（語の数が少ない＝長い語を優先）
+export const DEFAULTS = { segPenalty: 2000, costScale: 1, unkCost: 6000 };
 
 // input を文節に分けて変換する。戻り値: [{ reading, candidates }]（candidates[0] が第一候補）
-export function convertOffline(dict, input) {
+export function convertOffline(dict, input, opts = {}) {
+  const { segPenalty, costScale, unkCost } = { ...DEFAULTS, ...opts };
   const n = input.length;
   const best = new Array(n + 1).fill(Infinity);
   const back = new Array(n + 1);
@@ -62,18 +63,18 @@ export function convertOffline(dict, input) {
       relax(i, j, { reading: input.slice(i, j), surfaces: [input.slice(i, j)], fixed: true }, 0);
       continue;
     }
-    relax(i, i + 1, { reading: input[i], surfaces: [input[i]] }, UNK_COST);
+    relax(i, i + 1, { reading: input[i], surfaces: [input[i]] }, unkCost);
     for (let len = 1; len <= 10 && i + len <= n; len++) {
       const r = input.slice(i, i + len);
       if (!isHiragana(r[len - 1])) break;
       const hit = dict.lookup(r);
       if (!hit) continue;
-      relax(i, i + len, { reading: r, surfaces: hit.map((h) => h[0]) }, hit[0][1]);
+      relax(i, i + len, { reading: r, surfaces: hit.map((h) => h[0]) }, hit[0][1] * costScale);
     }
   }
 
   function relax(i, j, token, cost) {
-    const c = best[i] + cost + SEG_PENALTY;
+    const c = best[i] + cost + segPenalty;
     if (c < best[j]) { best[j] = c; back[j] = { i, token }; }
   }
 
