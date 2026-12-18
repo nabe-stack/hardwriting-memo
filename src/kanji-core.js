@@ -107,7 +107,7 @@ export function convertOffline(dict, input, opts = {}) {
   const phrases = [];
   for (const t of tokens) {
     const cur = phrases[phrases.length - 1];
-    if (cur && !t.fixed && !cur.head.fixed && dict.func.has(t.lid)) cur.tail.push(t);
+    if (cur && !t.fixed && dict.func.has(t.lid)) cur.tail.push(t);
     else phrases.push({ head: t, tail: [] });
   }
   return phrases.map(({ head, tail }) => {
