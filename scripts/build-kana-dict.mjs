@@ -11,7 +11,7 @@ import path from 'node:path';
 
 const [dir, outDir] = process.argv.slice(2);
 const MAX_LEN = 10;      // 読みの最大文字数
-const MAX_ENTRIES = Number(process.env.MAX_ENTRIES ?? 8); // 読みごとの最大件数
+const MAX_SURFACES = Number(process.env.MAX_SURFACES ?? 8); // 読みごとの最大表記数
 const MAX_COST = Number(process.env.MAX_COST ?? Infinity); // これよりコストの高い（まれな）語は除く
 const CONN_STEP = 50;    // つながりのコストの量子化幅（255×50 = 12750 以上は「つながらない」扱い）
 const isReading = (s) => /^[\u3041-\u3096ー]+$/.test(s);
@@ -44,8 +44,15 @@ for (const f of fs.readdirSync(dir).filter((n) => /^dictionary\d+\.txt$/.test(n)
   }
 }
 
+// 読みごとに、コストの低い表記を MAX_SURFACES 個まで残す（残した表記の品詞違いはすべて残す）
 const rows = [...map.keys()].sort().map((r) => {
-  const entries = [...map.get(r)].sort((a, b) => a[1] - b[1]).slice(0, MAX_ENTRIES);
+  const sorted = [...map.get(r)].sort((a, b) => a[1] - b[1]);
+  const keep = new Set();
+  for (const [k] of sorted) {
+    if (keep.size >= MAX_SURFACES) break;
+    keep.add(k.split('\t')[0]);
+  }
+  const entries = sorted.filter(([k]) => keep.has(k.split('\t')[0]));
   return [r, ...entries.map(([k, c]) => `${k}\t${c}`)].join('\t');
 });
 fs.mkdirSync(outDir, { recursive: true });

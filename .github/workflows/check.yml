@@ -29,9 +29,9 @@ jobs:
           M=$(mktemp -d); B=https://raw.githubusercontent.com/google/mozc/master/src/data/dictionary_oss
           for f in dictionary00 dictionary01 dictionary02 dictionary03 dictionary04 dictionary05 dictionary06 dictionary07 dictionary08 dictionary09; do curl -fsSL $B/$f.txt -o $M/$f.txt; done
           curl -fsSL $B/connection_single_column.txt -o $M/connection_single_column.txt; curl -fsSL $B/id.def -o $M/id.def
-          for v in "5 Infinity" "5 9000" "4 8000" "3 7000"; do set -- $v
-            echo "== MAX_ENTRIES=$1 MAX_COST=$2"
-            MAX_ENTRIES=$1 MAX_COST=$2 node scripts/build-kana-dict.mjs $M /tmp/k-$1-$2
+          for v in "6 9000" "4 8000" "4 7000" "3 7000"; do set -- $v
+            echo "== MAX_SURFACES=$1 MAX_COST=$2"
+            MAX_SURFACES=$1 MAX_COST=$2 node scripts/build-kana-dict.mjs $M /tmp/k-$1-$2
             KANJI_DIR=/tmp/k-$1-$2 node tests/kanji-real.mjs | grep -E "△|期待した" || true
           done
       - name: ブラウザテスト（認識・翻訳 API はモック）
