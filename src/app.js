@@ -1,6 +1,7 @@
 import { InkCanvas, drawThumb, hitStroke } from './ink.js';
 import { regroup, newId } from './grouping.js';
-import { DOC_VERSION, textSegment, brSegment, docText, docLines, moveSegment, readingOrder, migrateNote, inkGroups, kanaRuns, applyConversion } from './doc.js';
+import { DOC_VERSION, textSegment, brSegment, docText, docLines, moveSegment, readingOrder, migrateNote, inkGroups, kanaRuns, applyConversion, blankPage, noteHeadline } from './doc.js';
+import { voiceSupported, startVoice, voiceErrorMessage } from './voice-input.js';
 import { convertKana } from './kanji.js';
 import { speechSupported, speak, stop as stopSpeech, missingVoice } from './speech.js';
 import { LANGS, translateLines, prepareOffline, offlineReady } from './translate.js';
@@ -21,7 +22,9 @@ const settings = Object.assign(
 const saveSettings = () => localStorage.setItem('memo-settings', JSON.stringify(settings));
 
 // ---------- 状態 ----------
-// note.segments: 上部の文章、note.pad: 手書き欄の未変換の線
+// note.pages: ページの一覧、note.page: 表示中のページ番号。
+// note.segments（上部の文章）と note.pad（手書き欄の未変換の線）は表示中のページの内容で、
+// 保存やページ切り替えの前に commitPage() で note.pages に書き戻す。
 let note = null;
 let tool = 'pen';
 let history = [];
@@ -43,8 +46,18 @@ function blankNote() {
   const now = Date.now();
   return {
     id: newId('n'), version: DOC_VERSION, title: '', font: settings.font, cloud: false,
-    segments: [], pad: [], createdAt: now, updatedAt: now,
+    pages: [blankPage()], page: 0, createdAt: now, updatedAt: now,
   };
+}
+
+function commitPage() {
+  const pg = note.pages[note.page];
+  note.pages[note.page] = { ...pg, segments: note.segments, pad: note.pad };
+}
+function loadPage(i) {
+  note.page = Math.max(0, Math.min(i, note.pages.length - 1));
+  note.segments = note.pages[note.page].segments;
+  note.pad = note.pages[note.page].pad;
 }
 const segIndex = (id) => note.segments.findIndex((s) => s.id === id);
 const segById = (id) => note.segments.find((s) => s.id === id);
@@ -203,6 +216,7 @@ function convertPad() {
 
 async function recognizeSeg(id) {
   const noteId = note.id;
+  const pageAt = note.page;
   const token = (recTokens.get(id) ?? 0) + 1;
   recTokens.set(id, token);
   const seg = segById(id);
@@ -215,7 +229,7 @@ async function recognizeSeg(id) {
   } catch (e) {
     error = e;
   }
-  if (note.id !== noteId || recTokens.get(id) !== token) return; // 古い結果は捨てる
+  if (note.id !== noteId || note.page !== pageAt || recTokens.get(id) !== token) return; // 古い結果は捨てる
   const s = segById(id);
   if (!s) return;
   if (error || !result.text) {
@@ -245,6 +259,7 @@ async function convertKanji({ manual = false } = {}) {
   if (kanjiBusy) { kanjiAgain = true; return; }
   kanjiBusy = true;
   const noteId = note.id;
+  const pageAt = note.page;
   try {
     const runs = kanaRuns(note.segments);
     if (manual && !runs.length) setStatus('変換するひらがなはありません');
@@ -257,7 +272,7 @@ async function convertKanji({ manual = false } = {}) {
         setStatus(`漢字に変換できませんでした: ${e.message}`);
         break;
       }
-      if (note.id !== noteId) return;
+      if (note.id !== noteId || note.page !== pageAt) return;
       const next = applyConversion(note.segments, ids, texts, r.phrases);
       if (!next) continue; // 変換中に文章が変わった
       history.push({ type: 'segments', prev: note.segments });
@@ -475,6 +490,7 @@ $('#btn-undo').onclick = () => {
     }
     case 'edit': Object.assign(segById(h.id) ?? {}, h.prev); break;
     case 'segments': note.segments = h.prev; break; // 漢字変換の取り消し
+    case 'clear': note.segments = h.segments; note.pad = h.pad; break;
   }
   closeFix();
   changed();
@@ -595,6 +611,7 @@ async function runTranslate() {
   const token = ++trToken;
   const lang = settings.trLang;
   const noteId = note.id;
+  const pageAt = note.page;
   const lines = docLines(note.segments);
   note.tr ??= {};
   const cache = (note.tr[lang] ??= {});
@@ -604,14 +621,14 @@ async function runTranslate() {
   }
   try {
     const r = await translateLines(lines, lang, cache);
-    if (token !== trToken || note.id !== noteId) return;
+    if (token !== trToken || note.id !== noteId || note.page !== pageAt) return;
     // 使わなくなった行の訳は、溜まりすぎたときだけ捨てる（元に戻したときに再利用するため）
     if (Object.keys(cache).length > 200) for (const k of Object.keys(cache)) if (!lines.includes(k)) delete cache[k];
     if (r.engine) { trEngine = r.engine; scheduleSave(); }
     renderTr(r.lines);
     $('#tr-engine').textContent = trEngine;
   } catch (e) {
-    if (token !== trToken || note.id !== noteId) return;
+    if (token !== trToken || note.id !== noteId || note.page !== pageAt) return;
     $('#tr-engine').textContent = '';
     renderTr(lines.map((l) => cache[l] ?? ''), e.message);
   }
@@ -735,9 +752,12 @@ function scheduleSave() {
 
 async function save() {
   saveTimer = null;
-  if (!note.segments.length && !note.pad.length && !note.title) return; // 空のメモは保存しない
+  commitPage();
+  const empty = note.pages.every((p) => !p.segments.length && !p.pad.length);
+  if (empty && !note.title && note.pages.length === 1) return; // 空のメモは保存しない
   note.updatedAt = Date.now();
-  await store.put(structuredClone(note));
+  const { segments: _s, pad: _p, ...stored } = note;
+  await store.put(structuredClone(stored));
   const r = await syncNote(note);
   if (r.error) setStatus(`クラウド保存に失敗: ${r.error.message}`);
   refreshList();
@@ -753,11 +773,11 @@ async function refreshList() {
     const n = migrateNote(raw);
     const li = document.createElement('li');
     li.className = n.id === note.id ? 'active' : '';
-    const title = n.title || docText(n.segments).split('\n')[0] || '無題';
+    const title = n.title || noteHeadline(n) || '無題';
     const date = new Date(n.updatedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' });
     li.innerHTML = '<div class="t"></div><div class="d"></div><button class="del" title="削除">🗑</button>';
     li.querySelector('.t').textContent = title;
-    li.querySelector('.d').textContent = date + (n.cloud ? ' ☁' : '');
+    li.querySelector('.d').textContent = date + (n.pages.length > 1 ? ` ・${n.pages.length} ページ` : '') + (n.cloud ? ' ☁' : '');
     li.onclick = () => openNote(n.id);
     li.querySelector('.del').onclick = async (ev) => {
       ev.stopPropagation();
@@ -779,22 +799,136 @@ async function openNote(id) {
 
 function setNote(n) {
   note = migrateNote(n);
-  history = [];
+  $('#title').value = note.title;
+  $('#font').value = note.font;
+  $('#cloud').checked = note.cloud;
+  showPage(note.page ?? 0);
+  refreshList();
+}
+
+// ページを表示する（メモを開いたときとページを切り替えたとき）
+function showPage(i) {
+  stopVoice();
+  loadPage(i);
+  history = []; // 元に戻すはページごと
   recTokens.clear();
   clearTimeout(idleTimer);
   clearTimeout(kanjiTimer);
   closeFix();
-  $('#title').value = note.title;
-  $('#font').value = note.font;
-  $('#cloud').checked = note.cloud;
   render();
-  refreshList();
+  updatePageNav();
   trEngine = '';
   trOut.replaceChildren();
   applyTranslateUI();
-  // 前回認識中だったものは認識し直す
+  jpPane.scrollTop = 0;
+  // 認識中のまま残っていたものは認識し直す
   note.segments.filter((s) => s.type === 'text' && s.status === 'pending').forEach((s) => recognizeSeg(s.id));
 }
+
+// ---------- ページ ----------
+function updatePageNav() {
+  const n = note.pages.length;
+  $('#pg-label').textContent = `${note.page + 1} / ${n}`;
+  $('#pg-prev').disabled = note.page === 0;
+  $('#pg-next').disabled = note.page === n - 1;
+  $('#pg-del').disabled = n === 1;
+}
+
+function goPage(i) {
+  if (i === note.page || i < 0 || i >= note.pages.length) return;
+  convertPad(); // 手書き欄に書きかけの線があれば、今のページで文字にしておく
+  commitPage();
+  showPage(i);
+  scheduleSave();
+}
+$('#pg-prev').onclick = () => goPage(note.page - 1);
+$('#pg-next').onclick = () => goPage(note.page + 1);
+$('#pg-add').onclick = () => {
+  convertPad();
+  commitPage();
+  note.pages.splice(note.page + 1, 0, blankPage());
+  showPage(note.page + 1);
+  scheduleSave();
+  setStatus(`${note.page + 1} ページ目を追加しました`);
+};
+$('#pg-del').onclick = () => {
+  if (note.pages.length === 1) return;
+  if (!confirm(`${note.page + 1} ページ目を削除しますか？（元に戻せません）`)) return;
+  note.pages.splice(note.page, 1);
+  showPage(Math.min(note.page, note.pages.length - 1));
+  scheduleSave();
+};
+
+// ---------- 全消去（表示中のページ） ----------
+$('#btn-clear-all').onclick = () => {
+  if (!note.segments.length && !note.pad.length) return;
+  if (!confirm('このページの文章と手書きをすべて消しますか？（「元に戻す」で戻せます）')) return;
+  stopAllSpeech();
+  clearTimeout(idleTimer);
+  clearTimeout(kanjiTimer);
+  history.push({ type: 'clear', segments: note.segments, pad: note.pad });
+  note.segments = [];
+  note.pad = [];
+  closeFix();
+  changed();
+};
+
+// ---------- 文字で追加（音声入力・手入力） ----------
+// 漢字まじりの確定した文字として末尾に追加する（漢字変換・再認識の対象にしない）
+function appendText(text, source) {
+  const t = text.trim();
+  if (!t) return;
+  convertPad();
+  const seg = { id: newId('g'), type: 'text', text: t, candidates: [t], status: 'done', edited: false, converted: true, source, strokes: [], bbox: null };
+  note.segments.push(seg);
+  history.push({ type: 'insert', id: seg.id });
+  changed({ pad: false });
+  jpPane.scrollTop = jpPane.scrollHeight;
+}
+
+// 手入力
+const typeBar = $('#type-bar');
+const typeInput = $('#type-input');
+function setTypeBar(open) {
+  typeBar.hidden = !open;
+  $('#btn-type').classList.toggle('on', open);
+  if (open) typeInput.focus();
+}
+$('#btn-type').onclick = () => setTypeBar(typeBar.hidden);
+$('#type-close').onclick = () => setTypeBar(false);
+const addTyped = () => { appendText(typeInput.value, 'keyboard'); typeInput.value = ''; typeInput.focus(); };
+$('#type-add').onclick = addTyped;
+typeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) addTyped(); });
+
+// 音声入力
+let voice = null;
+function setVoiceUI(on) {
+  $('#btn-voice').classList.toggle('on', on);
+  $('#btn-voice').textContent = on ? '■ 停止' : '🎤 音声入力';
+  if (!on) $('#voice-interim').textContent = '';
+}
+function stopVoice() { voice?.stop(); }
+$('#btn-voice').onclick = () => {
+  if (voice) { voice.stop(); return; }
+  if (!voiceSupported()) { setStatus('このブラウザは音声入力に対応していません。「⌨ 手入力」でキーボードの 🎤 を試してください'); return; }
+  try {
+    voice = startVoice({
+      onInterim: (t) => { $('#voice-interim').textContent = t ? `「${t}」` : '聞き取り中…'; },
+      onFinal: (t) => appendText(t, 'voice'),
+      onEnd: (err) => {
+        voice = null;
+        setVoiceUI(false);
+        if (err) setStatus(voiceErrorMessage(!navigator.onLine && err !== 'not-allowed' ? 'network' : err));
+      },
+    });
+    setVoiceUI(true);
+    $('#voice-interim').textContent = '聞き取り中…';
+  } catch (e) {
+    voice = null;
+    setVoiceUI(false);
+    setStatus(`音声入力を開始できません: ${e.message}`);
+  }
+};
 
 $('#btn-new').onclick = async () => {
   await flushSave();

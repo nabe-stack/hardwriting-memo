@@ -32,9 +32,13 @@ test('migrateNote: 旧形式を読み順のセグメントに変換し、行替�
   };
   const n = migrateNote(old);
   assert.equal(n.version, DOC_VERSION);
-  assert.equal(docText(n.segments), '左右\n下');
-  assert.deepEqual(n.segments[0].strokes.map((s) => s.id), ['s1']);
-  assert.deepEqual(n.pad.map((s) => s.id), ['s4'], 'どこにも属さない手書きは手書き欄に戻す');
+  assert.equal(n.pages.length, 1);
+  assert.equal(n.page, 0);
+  const [pg] = n.pages;
+  assert.equal(docText(pg.segments), '左右\n下');
+  assert.deepEqual(pg.segments[0].strokes.map((s) => s.id), ['s1']);
+  assert.deepEqual(pg.pad.map((s) => s.id), ['s4'], 'どこにも属さない手書きは手書き欄に戻す');
+  assert.equal(n.segments, undefined);
   assert.equal(n.font, 'yomogi');
   assert.equal(n.cloud, true);
   assert.equal(n.blocks, undefined);
@@ -90,4 +94,21 @@ test('applyConversion: 区間が変わっていたら null', () => {
   assert.equal(applyConversion([t('a', 'きよう'), segs[1]], ['a', 'b'], ['きょう', 'は'], p), null, '修正');
   assert.equal(applyConversion(segs, ['a', 'b'], ['きょう', 'は'], [{ reading: 'きょ', candidates: ['x'] }]), null, '読みが合わない');
   assert.notEqual(applyConversion(segs, ['a', 'b'], ['きょう', 'は'], p), null);
+});
+
+import { noteHeadline } from '../src/doc.js';
+
+test('migrateNote: 版 2（ページなし）を 1 ページ目に移す', () => {
+  const segs = [{ id: 'a', type: 'text', text: 'こんにちは', status: 'done' }];
+  const n = migrateNote({ id: 'n', version: 2, title: '', segments: segs, pad: [{ id: 's' }], tr: { en: { x: 'y' } } });
+  assert.equal(n.version, DOC_VERSION);
+  assert.deepEqual(n.pages[0].segments, segs);
+  assert.deepEqual(n.pages[0].pad, [{ id: 's' }]);
+  assert.deepEqual(n.tr, { en: { x: 'y' } }, '訳のキャッシュは残す');
+});
+
+test('noteHeadline: 最初に文字があるページの 1 行目', () => {
+  const t = (text) => ({ id: text, type: 'text', text, status: 'done' });
+  assert.equal(noteHeadline({ pages: [{ segments: [] }, { segments: [brSegment(), t('二枚目'), brSegment(), t('x')] }] }), '二枚目');
+  assert.equal(noteHeadline({ pages: [{ segments: [] }] }), '');
 });

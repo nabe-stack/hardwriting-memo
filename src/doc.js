@@ -7,7 +7,7 @@
 
 import { newId } from './grouping.js';
 
-export const DOC_VERSION = 2;
+export const DOC_VERSION = 3; // 3: ページ（pages）を追加
 
 export function textSegment(strokes, bbox) {
   return { id: newId('g'), type: 'text', text: '', candidates: [], status: 'pending', edited: false, strokes, bbox };
@@ -46,6 +46,25 @@ const sameRow = (a, b) => Math.abs(a.bbox.y - b.bbox.y) < 0.5 * Math.min(a.bbox.
 // 行が変わるところには改行を入れる。どのブロックにも属さない手書きは手書き欄に戻す。
 export function migrateNote(note) {
   if (note.version >= DOC_VERSION) return note;
+  const v2 = note.version >= 2 ? note : migrateV1(note);
+  // 2 → 3: 文章と手書き欄を 1 ページ目にする
+  const { segments = [], pad = [], ...rest } = v2;
+  return { ...rest, version: DOC_VERSION, pages: [{ id: newId('p'), segments, pad }], page: 0 };
+}
+
+export const blankPage = () => ({ id: newId('p'), segments: [], pad: [] });
+
+// メモ一覧に出す見出し（最初に文字があるページの 1 行目）
+export function noteHeadline(note) {
+  for (const p of note.pages) {
+    const line = docText(p.segments).split('\n').find((l) => l.trim());
+    if (line) return line;
+  }
+  return '';
+}
+
+// 1 → 2: ページ上に配置した blocks + strokes を、読み順の文章に変換する
+function migrateV1(note) {
   const strokes = note.strokes || [];
   const byId = new Map(strokes.map((s) => [s.id, s]));
   const used = new Set();
@@ -63,7 +82,7 @@ export function migrateNote(note) {
     prev = b;
   }
   const { strokes: _s, blocks: _b, pageH: _p, ...rest } = note;
-  return { ...rest, version: DOC_VERSION, segments, pad: strokes.filter((s) => !used.has(s.id)) };
+  return { ...rest, version: 2, segments, pad: strokes.filter((s) => !used.has(s.id)) };
 }
 
 // ---------- かな漢字変換 ----------
