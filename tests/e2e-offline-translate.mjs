@@ -74,7 +74,8 @@ async function translateOffline(lang) {
   const t0 = Date.now();
   if (!(await page.locator('#tr-pane').isVisible())) await page.click('#btn-tr');
   await page.selectOption('#tr-lang', lang);
-  await page.waitForFunction(() => document.querySelectorAll('#tr-out p').length === 2 && [...document.querySelectorAll('#tr-out p')].every((p) => p.textContent.trim()), null, { timeout: 5 * 60 * 1000 });
+  await page.waitForFunction(() => document.querySelector('#tr-engine').textContent.includes('端末内')
+    && [...document.querySelectorAll('#tr-out p')].every((p) => p.textContent.trim() && p.textContent !== '…'), null, { timeout: 5 * 60 * 1000 });
   const lines = await page.locator('#tr-out p').allTextContents();
   const engine = await page.locator('#tr-engine').textContent();
   console.log(`✔ オフラインで ${lang} に翻訳（${((Date.now() - t0) / 1000).toFixed(1)} 秒, ${engine}）: ${JSON.stringify(lines)}`);
@@ -82,8 +83,9 @@ async function translateOffline(lang) {
   for (const l of lines) assert.doesNotMatch(l, /[\u3040-\u30ff\u4e00-\u9fff]/, '日本語が残っていない');
   return lines;
 }
-await translateOffline('fr');
-await translateOffline('en');
+const fr = await translateOffline('fr');
+const en = await translateOffline('en');
+assert.notDeepEqual(fr, en);
 
 assert.deepEqual(errors, []);
 console.log('✔ コンソールエラーなし');

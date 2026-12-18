@@ -540,7 +540,10 @@ async function runTranslate() {
   const lines = docLines(note.segments);
   note.tr ??= {};
   const cache = (note.tr[lang] ??= {});
-  if (lines.some((l) => l.trim() && !(l in cache))) $('#tr-engine').textContent = '翻訳中…';
+  if (lines.some((l) => l.trim() && !(l in cache))) {
+    $('#tr-engine').textContent = '翻訳中…';
+    renderTr(lines.map((l) => (l.trim() ? cache[l] ?? '…' : ''))); // 訳待ちの行は「…」
+  }
   try {
     const r = await translateLines(lines, lang, cache);
     if (token !== trToken || note.id !== noteId) return;
