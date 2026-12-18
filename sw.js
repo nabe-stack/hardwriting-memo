@@ -1,6 +1,6 @@
 // オフライン対応用の Service Worker。
 // アプリ本体はネット優先（更新をすぐ反映）、vendor とフォントはキャッシュ優先。
-const VERSION = 'v4';
+const VERSION = 'v5';
 const APP_CACHE = `app-${VERSION}`;
 const ASSET_CACHE = 'assets-v1';
 
@@ -8,7 +8,7 @@ const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'src/style.css', 'src/app.js', 'src/ink.js', 'src/grouping.js', 'src/store.js',
   'src/cloud.js', 'src/fonts.js', 'src/recognizers.js', 'src/doc.js',
-  'src/translate.js', 'src/translate-worker.js', 'src/kanji.js', 'src/kanji-core.js',
+  'src/translate.js', 'src/translate-worker.js', 'src/kanji.js', 'src/kanji-core.js', 'src/speech.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -23,7 +23,22 @@ self.addEventListener('install', (event) => {
         const assets = await caches.open(ASSET_CACHE);
         await assets.put('vendor/manifest.json', res);
         const files = manifest.files.map((f) => `vendor/${f}`);
-        for (let i = 0; i < files.length; i += 40) await assets.addAll(files.slice(i, i + 40));
+        // 一部が失敗しても残りは保存する（失敗したまとまりは 1 つずつ 2 回まで試す）
+        const failed = [];
+        for (let i = 0; i < files.length; i += 40) {
+          const batch = files.slice(i, i + 40);
+          try {
+            await assets.addAll(batch);
+          } catch {
+            for (const f of batch) {
+              if (await assets.match(f)) continue;
+              try { await assets.add(f); } catch {
+                try { await assets.add(f); } catch { failed.push(f); }
+              }
+            }
+          }
+        }
+        if (failed.length) console.warn(`vendor のキャッシュに失敗: ${failed.length} 件`, failed.slice(0, 5));
       }
     } catch (e) {
       console.warn('vendor のキャッシュに失敗', e);
